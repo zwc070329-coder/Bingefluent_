@@ -87,11 +87,14 @@ def _call_openai_compat(
         raise ValueError("尚未配置 API Key，请先在「设置」中填写你的 API Key。")
 
     url = f"{base_url.rstrip('/')}/chat/completions"
-    is_github_models = "models.github.ai" in base_url
+    is_openrouter = "openrouter.ai" in base_url
     headers = {
         "Authorization": f"Bearer {api_key.strip()}",
         "Content-Type": "application/json",
     }
+    if is_openrouter:
+        headers["HTTP-Referer"] = "https://bingefluent.onrender.com"
+        headers["X-Title"] = "BingeFluent"
 
     payload = {
         "model": model,
@@ -100,11 +103,12 @@ def _call_openai_compat(
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.45,
-        "max_tokens": 3800 if is_github_models else 6000,
+        "max_tokens": 4500 if is_openrouter else 6000,
     }
     if model == "deepseek-reasoner":
         payload.pop("temperature", None)
-    elif json_mode:
+    elif json_mode and not is_openrouter:
+        # Some OpenRouter :free endpoints don't accept response_format; prompt already enforces strict JSON
         payload["response_format"] = {"type": "json_object"}
 
     with httpx.Client(timeout=timeout, follow_redirects=True) as client:

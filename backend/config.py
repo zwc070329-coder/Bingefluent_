@@ -13,12 +13,13 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 PROVIDER_PRESETS = {
-    "github": {
-        "name": "GitHub Models（官方免费 · GPT-4o-mini）",
-        "base_url": "https://models.github.ai/inference",
+    "openrouter": {
+        "name": "OpenRouter（官方免费模型 · Gemma 4 / GLM 5.3）",
+        "base_url": "https://openrouter.ai/api/v1",
         "models": [
-            {"id": "openai/gpt-4o-mini", "label": "GPT-4o-mini（GitHub 官方免费推荐）"},
-            {"id": "meta/llama-3.3-70b-instruct", "label": "Llama 3.3 70B（GitHub 官方免费）"},
+            {"id": "google/gemma-4-31b-it:free", "label": "Google Gemma 4 31B（免费高质推荐）"},
+            {"id": "z-ai/glm-5.3:free", "label": "智谱 GLM 5.3（免费中文理解极佳）"},
+            {"id": "google/gemma-4-26b-a4b-it:free", "label": "Google Gemma 4 26B MoE（免费高速）"},
         ],
     },
     "groq": {
