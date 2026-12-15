@@ -92,9 +92,6 @@ def _call_openai_compat(
         "Authorization": f"Bearer {api_key.strip()}",
         "Content-Type": "application/json",
     }
-    if is_github_models:
-        headers["Accept"] = "application/vnd.github+json"
-        headers["X-GitHub-Api-Version"] = "2022-11-28"
 
     payload = {
         "model": model,
@@ -110,7 +107,7 @@ def _call_openai_compat(
     elif json_mode:
         payload["response_format"] = {"type": "json_object"}
 
-    with httpx.Client(timeout=timeout) as client:
+    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
         resp = client.post(url, headers=headers, json=payload)
         if resp.status_code >= 400:
             try:
@@ -119,7 +116,12 @@ def _call_openai_compat(
             except Exception:
                 err_msg = resp.text
             raise RuntimeError(f"API 返回错误 ({resp.status_code})：{err_msg}")
-        data = resp.json()
+        try:
+            data = resp.json()
+        except Exception:
+            raise RuntimeError(
+                f"API 返回非 JSON 内容 (HTTP {resp.status_code}, {resp.headers.get('content-type')}): {resp.text[:200]!r}"
+            )
 
     choices = data.get("choices") or []
     if not choices:
