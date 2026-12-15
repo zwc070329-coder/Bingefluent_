@@ -266,7 +266,18 @@ function sourceLabel(src) {
   return "✨ 内置演示示例";
 }
 
-const SPEAKER_PALETTE = [
+const SPEAKER_PALETTE_LIGHT = [
+  { bg: "rgba(217, 119, 6, 0.11)", fg: "#b45309", bd: "rgba(217, 119, 6, 0.25)" },
+  { bg: "rgba(37, 99, 235, 0.10)", fg: "#1d4ed8", bd: "rgba(37, 99, 235, 0.24)" },
+  { bg: "rgba(5, 150, 105, 0.10)", fg: "#047857", bd: "rgba(5, 150, 105, 0.24)" },
+  { bg: "rgba(124, 58, 237, 0.10)", fg: "#6d28d9", bd: "rgba(124, 58, 237, 0.24)" },
+  { bg: "rgba(219, 39, 119, 0.10)", fg: "#be185d", bd: "rgba(219, 39, 119, 0.24)" },
+  { bg: "rgba(13, 148, 136, 0.10)", fg: "#0f766e", bd: "rgba(13, 148, 136, 0.24)" },
+  { bg: "rgba(200, 90, 50, 0.11)", fg: "#a64622", bd: "rgba(200, 90, 50, 0.25)" },
+  { bg: "rgba(79, 70, 229, 0.10)", fg: "#4338ca", bd: "rgba(79, 70, 229, 0.24)" },
+];
+
+const SPEAKER_PALETTE_DARK = [
   { bg: "rgba(245, 158, 11, 0.16)", fg: "#fbbf24", bd: "rgba(245, 158, 11, 0.35)" },
   { bg: "rgba(59, 130, 246, 0.16)", fg: "#93c5fd", bd: "rgba(59, 130, 246, 0.35)" },
   { bg: "rgba(16, 185, 129, 0.16)", fg: "#6ee7b7", bd: "rgba(16, 185, 129, 0.35)" },
@@ -277,12 +288,43 @@ const SPEAKER_PALETTE = [
   { bg: "rgba(99, 102, 241, 0.16)", fg: "#a5b4fc", bd: "rgba(99, 102, 241, 0.35)" },
 ];
 
+const THEME_META = {
+  light: { color: "#fafafa", icon: "☀️", label: "极简白" },
+  cream: { color: "#f5f2eb", icon: "🎞️", label: "奶油纸" },
+  dark: { color: "#0a0b0e", icon: "🌙", label: "极简黑" },
+};
+
+function getCurrentTheme() {
+  const t = localStorage.getItem("bf_theme") || "light";
+  return THEME_META[t] ? t : "light";
+}
+
+function applyTheme(theme, silent = false) {
+  const valid = THEME_META[theme] ? theme : "light";
+  document.documentElement.setAttribute("data-theme", valid);
+  localStorage.setItem("bf_theme", valid);
+  const meta = $("metaThemeColor");
+  if (meta) meta.setAttribute("content", THEME_META[valid].color);
+  document.querySelectorAll("[data-set-theme]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.setTheme === valid);
+  });
+  const mobBtn = $("btnMobileThemeCycle");
+  if (mobBtn) mobBtn.textContent = THEME_META[valid].icon;
+  if (!silent) {
+    toast(`已切换至「${THEME_META[valid].label}」主题`, "info");
+    if (state.episodeTab === "script" && state.activeEpisode) {
+      renderEpisodeDetail();
+    }
+  }
+}
+
 function speakerStyle(speaker) {
   let h = 0;
   for (let i = 0; i < speaker.length; i++) {
     h = (h * 31 + speaker.charCodeAt(i)) >>> 0;
   }
-  const c = SPEAKER_PALETTE[h % SPEAKER_PALETTE.length];
+  const palette = getCurrentTheme() === "dark" ? SPEAKER_PALETTE_DARK : SPEAKER_PALETTE_LIGHT;
+  const c = palette[h % palette.length];
   return `background:${c.bg};color:${c.fg};border-color:${c.bd};`;
 }
 
@@ -513,13 +555,13 @@ function renderScriptTabBody(ep) {
         <div class="popup-top-row">
           <div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <strong style="font-size:18px;color:#fff;" class="selectable">${escapeHtml(popup.term)}</strong>
+              <strong style="font-size:18px;color:var(--text-primary);" class="selectable">${escapeHtml(popup.term)}</strong>
               ${popup.phonetic ? `<span class="vocab-phonetic">${escapeHtml(popup.phonetic)}</span>` : ""}
               ${popup.difficulty ? `<span class="badge badge-diff">${escapeHtml(popup.difficulty)}</span>` : ""}
-              <span style="color:var(--accent-hover);font-weight:700;font-size:15px;">${escapeHtml(popup.meaning_zh)}</span>
+              <span style="color:var(--meaning-fg);font-weight:700;font-size:15px;">${escapeHtml(popup.meaning_zh)}</span>
             </div>
             ${popup.nuance_note ? `<div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;">💬 ${escapeHtml(popup.nuance_note)}</div>` : ""}
-            ${popup.pronunciation_tip ? `<div style="font-size:12.5px;color:#fde68a;margin-top:4px;">👂 <strong>连读提示：</strong>${escapeHtml(popup.pronunciation_tip)}</div>` : ""}
+            ${popup.pronunciation_tip ? `<div class="pron-tip" style="margin-top:6px;">👂 <strong>连读提示：</strong>${escapeHtml(popup.pronunciation_tip)}</div>` : ""}
             ${
               popup.safe_example
                 ? `<div style="font-size:12.5px;color:var(--text-primary);margin-top:5px;">✨ ${escapeHtml(popup.safe_example)} <span style="color:var(--text-secondary);">— ${escapeHtml(popup.safe_example_zh || "")}</span></div>`
@@ -531,7 +573,7 @@ function renderScriptTabBody(ep) {
             <button class="btn-audio" data-play-text="${escapeHtml(popup.term)}" data-slow="true">🐢 慢速</button>
             ${
               alreadyIn
-                ? `<button class="btn-secondary-sm" disabled style="color:#6ee7b7;border-color:rgba(16,185,129,0.5);">✅ 已在闪卡中</button>`
+                ? `<button class="btn-secondary-sm" disabled style="color:var(--green-fg);border-color:var(--green);">✅ 已在闪卡中</button>`
                 : `<button class="btn-primary-sm" id="btnAddPopupToFlashcard">➕ 加入盲听闪卡</button>`
             }
             <button class="btn-secondary-sm" id="btnClosePopup">关闭</button>
@@ -1085,9 +1127,9 @@ function renderVocabCard(item) {
           item.original_line
             ? showOriginal
               ? `
-                <div class="example-row" style="border-color: rgba(168, 85, 247, 0.3);">
+                <div class="example-row" style="border-color: var(--spoiler-border);background: var(--spoiler-bg);">
                   <div class="example-head">
-                    <span class="example-tag" style="color:#d8b4fe;">🎬 本集原剧台词</span>
+                    <span class="example-tag" style="color:var(--spoiler-fg);">🎬 本集原剧台词</span>
                     <div class="audio-controls">
                       <button class="btn-audio" data-play-text="${escapeHtml(item.original_line)}" data-slow="false">🔊 听原句</button>
                       <button class="btn-audio" data-play-text="${escapeHtml(item.original_line)}" data-slow="true">🐢 慢速</button>
@@ -1291,8 +1333,8 @@ function renderDeckStage(containerId, deck, mode) {
                 }
                 ${
                   item.original_line
-                    ? `<div class="example-row" style="border-color:rgba(168,85,247,0.3);">
-                        <div class="example-tag" style="color:#d8b4fe;margin-bottom:3px;">🎬 原剧台词</div>
+                    ? `<div class="example-row" style="border-color:var(--spoiler-border);background:var(--spoiler-bg);">
+                        <div class="example-tag" style="color:var(--spoiler-fg);margin-bottom:3px;">🎬 原剧台词</div>
                         <div class="example-en">${escapeHtml(item.original_line)}</div>
                         <div class="example-zh">${escapeHtml(item.original_line_zh)}</div>
                        </div>`
@@ -2040,6 +2082,16 @@ async function handleTestKey() {
 
 // ---------- Boot ----------
 function bindGlobalEvents() {
+  applyTheme(getCurrentTheme(), true);
+  document.querySelectorAll("[data-set-theme]").forEach((btn) => {
+    btn.addEventListener("click", () => applyTheme(btn.dataset.setTheme));
+  });
+  $("btnMobileThemeCycle")?.addEventListener("click", () => {
+    const order = ["light", "cream", "dark"];
+    const next = order[(order.indexOf(getCurrentTheme()) + 1) % order.length];
+    applyTheme(next);
+  });
+
   document.querySelectorAll(".nav-item, .mnav-item").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });

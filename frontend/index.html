@@ -7,7 +7,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/favicon.ico" />
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
-  <meta name="theme-color" content="#0f1117" />
+  <meta name="theme-color" id="metaThemeColor" content="#fafafa" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="刷剧英语" />
@@ -24,9 +24,10 @@
       </div>
     </div>
     <div class="mobile-topbar-actions">
+      <button class="btn-secondary-sm" id="btnMobileThemeCycle" title="切换 极简白 / 奶油纸 / 极简黑">☀️</button>
       <button class="btn-secondary-sm" id="btnMobileAccount">👤 登录</button>
       <button class="btn-primary-sm" id="btnMobileInstall" style="display:none;">📲 安装 App</button>
-      <button class="btn-primary-sm" id="btnMobileNewEp">✨ 新剧</button>
+      <button class="btn-primary-sm" id="btnMobileNewEp">✨ 新片</button>
     </div>
   </header>
 
@@ -80,6 +81,11 @@
       </nav>
 
       <div class="sidebar-footer">
+        <div class="theme-switcher" role="group" aria-label="界面主题颜色">
+          <button class="theme-btn active" data-set-theme="light" type="button" title="极简白（白天推荐）">☀️ 白</button>
+          <button class="theme-btn" data-set-theme="cream" type="button" title="奶油纸（温暖护眼）">🎞️ 奶</button>
+          <button class="theme-btn" data-set-theme="dark" type="button" title="极简黑（夜晚沉浸）">🌙 黑</button>
+        </div>
         <div class="account-card" id="accountCard" title="点击登录/注册账号或切换云端同步">
           <div class="account-row">
             <span id="accountAvatar">👤</span>
@@ -418,6 +424,14 @@
             </div>
 
             <hr class="divider" />
+
+            <h3>0. 界面主题颜色（瑞士极简风格）</h3>
+            <div class="theme-switcher" style="max-width:360px;margin-bottom:6px;">
+              <button class="theme-btn active" data-set-theme="light" type="button">☀️ 极简白</button>
+              <button class="theme-btn" data-set-theme="cream" type="button">🎞️ 奶油纸</button>
+              <button class="theme-btn" data-set-theme="dark" type="button">🌙 极简黑</button>
+            </div>
+            <div class="field-hint" style="margin-bottom:18px;">三套主题采用完全一致的极简排版架构，随时随地一键切换。</div>
 
             <h3>3. 云端同步服务器（电脑 / 手机随时随地同步）</h3>
             <div class="form-group">

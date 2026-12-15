@@ -1,4 +1,4 @@
-const CACHE_NAME = "bingefluent-v1";
+const CACHE_NAME = "bingefluent-v2";
 const STATIC_ASSETS = ["/", "/static/styles.css", "/static/app.js", "/static/manifest.json"];
 
 self.addEventListener("install", (event) => {
