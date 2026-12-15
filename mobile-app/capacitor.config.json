@@ -1,0 +1,12 @@
+{
+  "appId": "com.bingefluent.app",
+  "appName": "刷剧英语",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0f1117"
+  },
+  "server": {
+    "cleartext": true
+  }
+}

@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>刷剧英语 BingeFluent · 刷着剧就流利了</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+  <meta name="theme-color" content="#0f1117" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="刷剧英语" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Mobile Top Header (shown on phones <= 820px) -->
+  <header class="mobile-topbar">
+    <div class="mobile-brand">
+      <img src="/static/icons/logo-96.png" alt="刷剧英语" class="brand-logo-sm" />
+      <div>
+        <div class="brand-name">刷剧英语</div>
+        <div class="brand-sub">BingeFluent</div>
+      </div>
+    </div>
+    <div class="mobile-topbar-actions">
+      <button class="btn-secondary-sm" id="btnMobileAccount">👤 登录</button>
+      <button class="btn-primary-sm" id="btnMobileInstall" style="display:none;">📲 安装 App</button>
+      <button class="btn-primary-sm" id="btnMobileNewEp">✨ 新剧</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- Left Navigation Sidebar (Desktop) -->
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="/static/icons/logo-96.png" alt="刷剧英语 BingeFluent" class="brand-logo-img" />
+        <div>
+          <div class="brand-name">刷剧英语</div>
+          <div class="brand-sub">BingeFluent · 刷剧提听力</div>
+        </div>
+      </div>
+
+      <button class="btn-primary-cta" id="btnOpenGenerate">
+        <span>✨</span> 解析新剧集
+      </button>
+
+      <nav class="nav-menu">
+        <button class="nav-item active" data-view="episodes">
+          <span class="nav-icon">📺</span>
+          <span class="nav-label">我的剧集库</span>
+          <span class="nav-badge" id="badgeEpisodes">0</span>
+        </button>
+        <button class="nav-item" data-view="flashcards">
+          <span class="nav-icon">🎧</span>
+          <span class="nav-label">盲听闪卡</span>
+        </button>
+        <button class="nav-item" data-view="review">
+          <span class="nav-icon">🔁</span>
+          <span class="nav-label">间隔复习</span>
+          <span class="nav-badge accent" id="badgeDue">0</span>
+        </button>
+        <button class="nav-item" data-view="placement">
+          <span class="nav-icon">🧪</span>
+          <span class="nav-label">词汇量测评</span>
+        </button>
+        <button class="nav-item" data-view="known">
+          <span class="nav-icon">📚</span>
+          <span class="nav-label">已知词库</span>
+          <span class="nav-badge" id="badgeKnown">0</span>
+        </button>
+        <button class="nav-item" data-view="mobile">
+          <span class="nav-icon">📱</span>
+          <span class="nav-label">手机 App / 分享</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <span class="nav-icon">⚙️</span>
+          <span class="nav-label">设置与 API Key</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="account-card" id="accountCard" title="点击登录/注册账号或切换云端同步">
+          <div class="account-row">
+            <span id="accountAvatar">👤</span>
+            <div style="min-width:0;flex:1;">
+              <div class="account-name" id="accountName">本地模式（未登录）</div>
+              <div class="account-sub" id="accountSub">点击登录 · 跨端同步数据</div>
+            </div>
+          </div>
+        </div>
+        <div class="api-status-card" id="apiStatusCard" title="点击前往配置 API Key">
+          <div class="api-status-row">
+            <span class="status-dot" id="apiStatusDot"></span>
+            <span class="api-status-text" id="apiStatusText">检查连接中...</span>
+          </div>
+          <div class="api-status-meta" id="apiStatusMeta">模型：deepseek-chat</div>
+        </div>
+        <div class="mini-stats">
+          <div>
+            <div class="mini-stat-num" id="statPhrases">0</div>
+            <div class="mini-stat-label">口语短语</div>
+          </div>
+          <div>
+            <div class="mini-stat-num" id="statMastered">0</div>
+            <div class="mini-stat-label">已掌握</div>
+          </div>
+          <div>
+            <div class="mini-stat-num" id="statLevel">5k+</div>
+            <div class="mini-stat-label">当前画像</div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <!-- VIEW 1: EPISODES LIBRARY & DETAIL -->
+      <section class="view active" id="view-episodes">
+        <div class="episodes-layout" id="episodesLayout">
+          <!-- Episode List Column -->
+          <div class="episode-list-panel">
+            <div class="panel-header">
+              <h2>剧集列表</h2>
+              <button class="btn-ghost-sm" id="btnQuickNew">+ 新剧集</button>
+            </div>
+            <div class="episode-list" id="episodeList"></div>
+          </div>
+
+          <!-- Episode Study Detail Column -->
+          <div class="episode-detail-panel" id="episodeDetailPanel">
+            <div class="empty-state" id="episodeEmptyState">
+              <div class="empty-icon">🍿</div>
+              <h3>选择一集剧，开始看剧前预习</h3>
+              <p>点击「解析新剧集」，输入剧名和集数即可自动生成专属短语清单与整集带说话人剧本。</p>
+            </div>
+            <div id="episodeDetailContent" class="hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: GENERATE NEW EPISODE -->
+      <section class="view" id="view-generate">
+        <div class="centered-page">
+          <div class="page-hero">
+            <div class="hero-pill">刷剧英语 BingeFluent · 零下载影片</div>
+            <h1>输入剧名和集数，AI 自动生成生词清单与剧本</h1>
+            <p>系统会自动拉取整集台词，结合你的<strong>词汇量测评画像</strong>过滤已知基础词，精准提炼<strong>动词短语、口语习语</strong>与<strong>连读听力提示</strong>。</p>
+          </div>
+
+          <div class="card-surface generate-card">
+            <div id="generateKeyAlert" class="inline-alert hidden">
+              <span>⚠️ 你还没有填写 AI API Key，请先</span>
+              <button class="link-btn" id="btnJumpSettingsFromGen">前往设置填写 Key</button>
+              <span>（支持 DeepSeek / 智谱 / 通义千问 / Gemini）。</span>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group flex-2">
+                <label for="inputShowName">电视剧名称（中文或英文均可）</label>
+                <input
+                  type="text"
+                  id="inputShowName"
+                  placeholder="例如：摩登家庭、老友记、南方公园、Breaking Bad"
+                  autocomplete="off"
+                />
+              </div>
+              <div class="form-group flex-1">
+                <label for="inputSeason">第几季 (Season)</label>
+                <input type="number" id="inputSeason" value="1" min="1" max="50" />
+              </div>
+              <div class="form-group flex-1">
+                <label for="inputEpisode">第几集 (Episode)</label>
+                <input type="number" id="inputEpisode" value="1" min="1" max="200" />
+              </div>
+            </div>
+
+            <div class="quick-chips">
+              <span class="chips-label">热门推荐：</span>
+              <button class="chip" data-show="南方公园">南方公园 South Park</button>
+              <button class="chip" data-show="摩登家庭">摩登家庭 Modern Family</button>
+              <button class="chip" data-show="老友记">老友记 Friends</button>
+              <button class="chip" data-show="小谢尔顿">小谢尔顿 Young Sheldon</button>
+              <button class="chip" data-show="神烦警探">神烦警探 Brooklyn 99</button>
+              <button class="chip" data-show="绝命毒师">绝命毒师 Breaking Bad</button>
+            </div>
+
+            <details class="fallback-details">
+              <summary>📄 可选兜底：手动粘贴台词或导入 .srt / .ass 字幕文件</summary>
+              <div class="fallback-body">
+                <div class="file-upload-row">
+                  <label class="btn-secondary-sm file-label">
+                    📂 选择字幕文件 (.srt / .ass / .vtt / .txt)
+                    <input type="file" id="inputSubFile" accept=".srt,.ass,.ssa,.vtt,.txt" hidden />
+                  </label>
+                  <span class="file-name-hint" id="subFileHint">留空则自动联网检索该集台词</span>
+                </div>
+                <textarea
+                  id="inputManualTranscript"
+                  rows="5"
+                  placeholder="如果不想联网查找，可以直接把英文字幕内容粘贴到这里..."
+                ></textarea>
+              </div>
+            </details>
+
+            <div class="generate-actions">
+              <button class="btn-primary-lg" id="btnStartGenerate">
+                ✨ 开始解析并生成本集生词表
+              </button>
+            </div>
+
+            <div class="progress-panel hidden" id="generateProgress">
+              <div class="spinner"></div>
+              <div>
+                <div class="progress-title" id="progressTitle">正在解析剧集台词...</div>
+                <div class="progress-sub" id="progressSub">自动匹配剧名与本集剧本 → AI 按你的词汇画像提炼高频短语、生词与连读提示（通常需 15–30 秒）</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: LISTENING FLASHCARDS -->
+      <section class="view" id="view-flashcards">
+        <div class="centered-page wide">
+          <div class="view-topbar">
+            <div>
+              <h2>🎧 盲听闪卡训练</h2>
+              <p class="subtitle">先听声音再看字，专治“看得懂字、看剧听不出来”</p>
+            </div>
+            <div class="topbar-controls">
+              <select id="flashcardEpisodeSelect" class="select-input"></select>
+              <label class="toggle-pill">
+                <input type="checkbox" id="chkBlindMode" checked />
+                <span>盲听优先（隐藏英文）</span>
+              </label>
+            </div>
+          </div>
+          <div id="flashcardStage"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: SPACED REPETITION REVIEW -->
+      <section class="view" id="view-review">
+        <div class="centered-page wide">
+          <div class="view-topbar">
+            <div>
+              <h2>🔁 今日间隔复习（遗忘曲线）</h2>
+              <p class="subtitle">看剧后每天花 3 分钟刷一遍，把听过的短语真正变成长期记忆</p>
+            </div>
+            <button class="btn-secondary-sm" id="btnRefreshReview">刷新复习队列</button>
+          </div>
+          <div id="reviewStage"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: ADAPTIVE VOCABULARY PLACEMENT TEST -->
+      <section class="view" id="view-placement">
+        <div class="centered-page">
+          <div class="page-hero">
+            <div class="hero-pill">两轮自适应测评 · 仅需 2 分钟</div>
+            <h1>🧪 新用户词汇量 & 美剧口语短语测评</h1>
+            <p>精准摸底你的单字词汇量与美剧短语水平，测完后<strong>自动校准全站词频过滤门槛</strong>，不再给你推早就认识的低级词！</p>
+          </div>
+          <div id="placementStage"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: KNOWN WORDS VAULT -->
+      <section class="view" id="view-known">
+        <div class="centered-page">
+          <div class="view-topbar">
+            <div>
+              <h2>📚 我的已知词库</h2>
+              <p class="subtitle">这里收录的词和短语在以后解析新剧集时会自动过滤，系统越用越懂你</p>
+            </div>
+          </div>
+
+          <div class="card-surface known-add-bar">
+            <input
+              type="text"
+              id="inputKnownWord"
+              placeholder="输入你早就认识的词或短语（支持用逗号分隔批量添加，例如：awkward, hesitate, figure out）"
+            />
+            <button class="btn-primary-sm" id="btnAddKnownWord">加入已知库</button>
+          </div>
+
+          <div class="known-list-container" id="knownWordsList"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 7: MOBILE APP & SHARE -->
+      <section class="view" id="view-mobile">
+        <div class="centered-page">
+          <div class="page-hero">
+            <div class="hero-pill">Android + iPhone 双端兼容 · 实时同步</div>
+            <h1>📱 在手机上使用「刷剧英语」& 分享给好友</h1>
+            <p>手机扫码即可全屏使用，并可添加到手机桌面成为独立 App，与电脑共享全部剧集、整集剧本与闪卡进度。</p>
+          </div>
+          <div id="mobileConnectStage"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 8: SETTINGS & API KEY -->
+      <section class="view" id="view-settings">
+        <div class="centered-page">
+          <div class="view-topbar">
+            <div>
+              <h2>⚙️ 系统设置与 AI API Key</h2>
+              <p class="subtitle">所有配置和 API Key 仅保存在你的电脑本地，支持 DeepSeek、智谱 GLM、通义千问与 Gemini</p>
+            </div>
+          </div>
+
+          <div class="card-surface settings-card">
+            <h3>1. AI 模型服务配置</h3>
+            <div class="form-row">
+              <div class="form-group flex-1">
+                <label for="settingProvider">AI 服务商</label>
+                <select id="settingProvider" class="select-input full"></select>
+              </div>
+              <div class="form-group flex-1">
+                <label for="settingModel">AI 模型</label>
+                <select id="settingModel" class="select-input full"></select>
+              </div>
+            </div>
+
+            <div class="form-group" id="customBaseUrlGroup">
+              <label for="settingBaseUrl">接口地址 (Base URL)</label>
+              <input
+                type="text"
+                id="settingBaseUrl"
+                placeholder="https://api.deepseek.com/v1"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="form-group">
+              <label for="settingApiKey">API Key</label>
+              <div class="input-with-action">
+                <input
+                  type="password"
+                  id="settingApiKey"
+                  placeholder="粘贴你的 API Key（如 sk-...）"
+                  autocomplete="off"
+                />
+                <button class="btn-secondary-sm" id="btnToggleKeyVis" type="button">显示</button>
+                <button class="btn-secondary-sm" id="btnTestKey" type="button">测试连接</button>
+              </div>
+              <div class="field-hint" id="settingKeyStatus">当前状态：未配置</div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group flex-1">
+                <label for="settingVoice">预习朗读音色（神经语音 TTS）</label>
+                <div class="input-with-action">
+                  <select id="settingVoice" class="select-input full"></select>
+                  <button class="btn-secondary-sm" id="btnPreviewVoice" type="button">🔊 试听</button>
+                </div>
+              </div>
+            </div>
+
+            <hr class="divider" />
+
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
+              <h3 style="margin:0;">2. 你的专属学习画像</h3>
+              <button class="btn-secondary-sm" id="btnOpenPlacementFromSettings" type="button">🧪 重新做词汇量测评</button>
+            </div>
+            <div class="form-row">
+              <div class="form-group flex-1">
+                <label for="settingLevel">词汇量水平（控制自动过滤低级词门槛）</label>
+                <select id="settingLevel" class="select-input full">
+                  <option value="2500-4000">基础（2,500–4,000 词 / 四级）</option>
+                  <option value="5000-6000">进阶（5,000–6,000 词 / 六级）</option>
+                  <option value="7000-9000">中高级（7,000–9,000 词 / 雅思托福）</option>
+                  <option value="10000+">高阶（10,000+ 词 / 专攻地道俚语）</option>
+                </select>
+              </div>
+              <div class="form-group flex-1">
+                <label for="settingFocus">提词侧重点</label>
+                <select id="settingFocus" class="select-input full">
+                  <option value="phrases_first">🔥 口语短语 & 动词短语优先（推荐）</option>
+                  <option value="balanced">⚖️ 短语与单字均衡</option>
+                  <option value="vocab_first">📘 进阶单字优先</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-row align-center">
+              <div class="form-group flex-1">
+                <label for="settingTargetItems">每集精学词条上限：<strong id="targetItemsVal">24</strong> 个</label>
+                <input type="range" id="settingTargetItems" min="12" max="40" step="2" value="24" />
+              </div>
+              <div class="form-group flex-1">
+                <label class="toggle-pill">
+                  <input type="checkbox" id="settingSpoilerDefault" checked />
+                  <span>默认开启「防剧透模式」（隐藏原剧台词上下文）</span>
+                </label>
+              </div>
+            </div>
+
+            <hr class="divider" />
+
+            <h3>3. 云端同步服务器（电脑 / 手机随时随地同步）</h3>
+            <div class="form-group">
+              <label for="settingCloudUrl">云端服务器地址（本地使用请留空；部署到云端后填如 https://xxx.onrender.com）</label>
+              <div class="input-with-action">
+                <input
+                  type="text"
+                  id="settingCloudUrl"
+                  placeholder="留空 = 连接当前本地服务；填写云端网址即可全端同步"
+                  autocomplete="off"
+                />
+                <button class="btn-secondary-sm" id="btnApplyCloudUrl" type="button">应用并重载</button>
+              </div>
+              <div class="field-hint" id="cloudUrlHint">当前连接：本地服务</div>
+            </div>
+
+            <div class="settings-footer">
+              <button class="btn-primary-lg" id="btnSaveSettings">💾 保存设置</button>
+            </div>
+          </div>
+
+          <div class="card-surface guide-card">
+            <h3>🔑 常用直连 API 平台</h3>
+            <ol class="guide-steps">
+              <li><strong>DeepSeek（当前已配置推荐）</strong>：<code>https://platform.deepseek.com</code>（国内直连、英文口语解析极佳）</li>
+              <li><strong>智谱 BigModel</strong>：<code>https://open.bigmodel.cn</code>（国内直连，提供 GLM-4-Flash 免费模型）</li>
+              <li><strong>阿里云百炼（通义千问）</strong>：<code>https://bailian.console.aliyun.com</code>（国内直连）</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Mobile Bottom Navigation Bar (Android & iPhone App style) -->
+  <nav class="mobile-bottom-nav" id="mobileBottomNav">
+    <button class="mnav-item active" data-view="episodes"><span>📺</span><em>剧集</em></button>
+    <button class="mnav-item" data-view="flashcards"><span>🎧</span><em>闪卡</em></button>
+    <button class="mnav-item" data-view="review"><span>🔁</span><em>复习</em></button>
+    <button class="mnav-item" data-view="placement"><span>🧪</span><em>测词</em></button>
+    <button class="mnav-item" data-view="settings"><span>⚙️</span><em>设置</em></button>
+  </nav>
+
+  <!-- Auth Login / Register Modal -->
+  <div class="modal-backdrop hidden" id="authModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <img src="/static/icons/logo-96.png" alt="" class="brand-logo-sm" />
+          <div>
+            <h3 id="authModalTitle" style="margin:0;">登录 刷剧英语 BingeFluent</h3>
+            <div style="font-size:12px;color:var(--text-secondary);">登录后手机与电脑实时同步剧集、闪卡与词汇画像</div>
+          </div>
+        </div>
+        <button class="btn-mini" id="btnCloseAuthModal">✕</button>
+      </div>
+
+      <div class="auth-tabs">
+        <button class="ep-tab-btn active" id="tabAuthLogin">账号登录</button>
+        <button class="ep-tab-btn" id="tabAuthRegister">注册新账号</button>
+      </div>
+
+      <div id="authLoginForm">
+        <div class="form-group">
+          <label for="authLoginId">用户名或邮箱</label>
+          <input type="text" id="authLoginId" placeholder="输入用户名或邮箱" autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <label for="authLoginPw">密码</label>
+          <input type="password" id="authLoginPw" placeholder="输入密码" autocomplete="current-password" />
+        </div>
+        <button class="btn-primary-lg" id="btnSubmitLogin" style="width:100%;">🔑 立即登录</button>
+      </div>
+
+      <div id="authRegisterForm" class="hidden">
+        <div class="form-group">
+          <label for="authRegUser">用户名（2–32 位）</label>
+          <input type="text" id="authRegUser" placeholder="例如：alex" autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <label for="authRegEmail">邮箱（可选，方便找回与登录）</label>
+          <input type="text" id="authRegEmail" placeholder="例如：you@example.com" autocomplete="email" />
+        </div>
+        <div class="form-group">
+          <label for="authRegPw">密码（至少 6 位）</label>
+          <input type="password" id="authRegPw" placeholder="设置登录密码" autocomplete="new-password" />
+        </div>
+        <button class="btn-primary-lg" id="btnSubmitRegister" style="width:100%;">✨ 注册并自动登录</button>
+      </div>
+
+      <div class="oauth-divider"><span>或使用第三方账号（预留接口）</span></div>
+      <div class="oauth-row">
+        <button class="oauth-btn" data-oauth="google">🌐 Google</button>
+        <button class="oauth-btn" data-oauth="qq">🐧 QQ</button>
+        <button class="oauth-btn" data-oauth="wechat">💬 微信</button>
+      </div>
+
+      <div id="authLoggedInActions" class="hidden" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:13px;color:var(--text-secondary);" id="authCurrentInfo"></span>
+        <button class="btn-danger-sm" id="btnLogout">退出登录</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div class="toast-container" id="toastContainer"></div>
+  <!-- Hidden audio element -->
+  <audio id="audioPlayer"></audio>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

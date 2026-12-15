@@ -1,0 +1,23 @@
+# Python & Virtual Environment
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Local User Data, SQLite DB & Secrets (NEVER commit API keys or personal data!)
+data/
+*.db
+*.log
+.env
+.env.*
+.auth_secret
+
+# Mobile Build Artifacts
+mobile-app/node_modules/
+mobile-app/android/
+mobile-app/ios/
+*.apk
+*.aab
+*.keystore
+*.jks

@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: bingefluent
+    runtime: docker
+    plan: free
+    envVars:
+      - key: BINGEFLUENT_REQUIRE_AUTH
+        value: "1"
+      - key: BINGEFLUENT_SECRET_KEY
+        generateValue: true
+      # Optional: fill your shared DeepSeek key in Render Dashboard if you want friends to use without entering their own key
+      - key: DEFAULT_DEEPSEEK_API_KEY
+        sync: false
+      # Optional social OAuth credentials (fill once approved by each platform)
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: QQ_APP_ID
+        sync: false
+      - key: QQ_APP_KEY
+        sync: false
+      - key: WECHAT_APP_ID
+        sync: false
+      - key: WECHAT_APP_SECRET
+        sync: false
