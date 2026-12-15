@@ -11,6 +11,7 @@ on:
     branches: ["main", "master"]
     paths:
       - "mobile-app/**"
+      - "frontend/icons/**"
       - ".github/workflows/build-android-apk.yml"
 
 permissions:
@@ -94,6 +95,9 @@ jobs:
               resized.save(d / "ic_launcher.png")
               resized.save(d / "ic_launcher_round.png")
               resized.save(d / "ic_launcher_foreground.png")
+          bg_xml = res_root / "values" / "ic_launcher_background.xml"
+          if bg_xml.exists():
+              bg_xml.write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#2259E6</color>\n</resources>\n', encoding="utf-8")
           print("Applied all Android mipmap icons successfully.")
           EOF
 
