@@ -45,7 +45,18 @@ jobs:
           cp frontend/icons/icon-512.png mobile-app/www/icon.png
           CLOUD_URL="${{ github.event.inputs.cloud_url }}"
           if [ -n "$CLOUD_URL" ]; then
-            sed -i "s|__BINGEFLUENT_CLOUD_URL__|$CLOUD_URL|g" mobile-app/www/index.html
+            CLEAN_URL="${CLOUD_URL%/}"
+            sed -i "s|__BINGEFLUENT_CLOUD_URL__|$CLEAN_URL|g" mobile-app/www/index.html
+            python3 - << EOF
+          import json
+          from pathlib import Path
+          p = Path("mobile-app/capacitor.config.json")
+          cfg = json.loads(p.read_text(encoding="utf-8"))
+          cfg.setdefault("server", {})["url"] = "$CLEAN_URL"
+          cfg["server"]["allowNavigation"] = ["*"]
+          p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+          print("Configured Capacitor server.url =", cfg["server"]["url"])
+          EOF
           fi
 
       - name: Install Capacitor and add Android platform
