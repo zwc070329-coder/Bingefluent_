@@ -1,5 +1,8 @@
 const state = {
   currentView: "episodes",
+  episodeMode: "detail", // 'detail' | 'library'
+  libraryFilter: "all", // 'all' | 'tv' | 'movie'
+  expandedVocabIds: new Set(),
   episodes: [],
   activeEpisodeId: null,
   activeEpisode: null,
@@ -127,6 +130,7 @@ function playAudio(text, slow = false, btnEl = null) {
 
 // ---------- Navigation ----------
 function switchView(viewName) {
+  const wasEpisodes = state.currentView === "episodes";
   state.currentView = viewName;
   document.querySelectorAll(".view").forEach((el) => el.classList.remove("active"));
   document.querySelectorAll(".nav-item, .mnav-item").forEach((el) => {
@@ -136,8 +140,10 @@ function switchView(viewName) {
   if (target) target.classList.add("active");
 
   if (viewName === "episodes") {
-    // On mobile, tapping the bottom "剧集" tab when already viewing detail returns to list
-    $("episodesLayout")?.classList.remove("mobile-show-detail");
+    if (wasEpisodes && state.episodeMode === "detail" && state.episodes.length) {
+      state.episodeMode = "library";
+    }
+    syncEpisodeModeVisibility();
   } else if (viewName === "generate") {
     $("generateKeyAlert").classList.toggle("hidden", !!state.settings?.has_api_key);
   } else if (viewName === "flashcards") {
@@ -185,7 +191,33 @@ async function refreshStats() {
   }
 }
 
-// ---------- Episodes ----------
+// ---------- Episodes (Scheme 1 Library + Single-Column Editorial Detail) ----------
+function syncEpisodeModeVisibility() {
+  const libEl = $("episodeLibraryView");
+  const emptyEl = $("episodeEmptyState");
+  const detailPanel = $("episodeDetailPanel");
+  const detailContent = $("episodeDetailContent");
+
+  if (!state.episodes.length) {
+    libEl?.classList.add("hidden");
+    detailPanel?.classList.add("hidden");
+    detailContent?.classList.add("hidden");
+    emptyEl?.classList.remove("hidden");
+    return;
+  }
+
+  emptyEl?.classList.add("hidden");
+  if (state.episodeMode === "library" || !state.activeEpisodeId) {
+    libEl?.classList.remove("hidden");
+    detailPanel?.classList.add("hidden");
+    renderEpisodeList();
+  } else {
+    libEl?.classList.add("hidden");
+    detailPanel?.classList.remove("hidden");
+    detailContent?.classList.remove("hidden");
+  }
+}
+
 async function loadEpisodes(selectId = null) {
   state.episodes = await api("/api/episodes");
   renderEpisodeList();
@@ -193,54 +225,73 @@ async function loadEpisodes(selectId = null) {
 
   const targetId = selectId || state.activeEpisodeId || (state.episodes[0]?.id ?? null);
   if (targetId && state.episodes.some((e) => e.id === targetId)) {
-    await selectEpisode(targetId);
+    if (selectId) state.episodeMode = "detail";
+    await selectEpisode(targetId, false);
   } else {
     state.activeEpisodeId = null;
     state.activeEpisode = null;
-    $("episodeEmptyState").classList.remove("hidden");
-    $("episodeDetailContent").classList.add("hidden");
   }
+  syncEpisodeModeVisibility();
 }
 
 function renderEpisodeList() {
   const el = $("episodeList");
-  if (!state.episodes.length) {
-    el.innerHTML = `<div class="empty-state" style="padding:36px 12px;"><p>还没有剧集，点击上方“解析新剧集”开始！</p></div>`;
+  if (!el) return;
+
+  const hasMovies = state.episodes.some((e) => e.media_type === "movie");
+  const hasTv = state.episodes.some((e) => e.media_type !== "movie");
+  const filterBar = $("libraryFilterBar");
+  if (filterBar) {
+    filterBar.classList.toggle("hidden", !(hasMovies && hasTv));
+    filterBar.querySelectorAll("[data-lib-filter]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.libFilter === state.libraryFilter);
+    });
+  }
+
+  const visible = state.episodes.filter((ep) => {
+    if (state.libraryFilter === "movie") return ep.media_type === "movie";
+    if (state.libraryFilter === "tv") return ep.media_type !== "movie";
+    return true;
+  });
+
+  if (!visible.length) {
+    el.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><p>当前分类下还没有影片。</p></div>`;
     return;
   }
 
-  el.innerHTML = state.episodes
+  el.innerHTML = visible
     .map((ep) => {
       const code = formatMediaBadge(ep);
-      const active = ep.id === state.activeEpisodeId ? "active" : "";
-      const title = ep.episode_title || ep.show_query;
+      const title = ep.episode_title || (ep.media_type === "movie" ? "英语电影" : ep.show_query);
       return `
-        <div class="ep-item ${active}" data-id="${ep.id}">
-          <div class="ep-item-top">
-            <div class="ep-item-show">${escapeHtml(ep.show_title)}</div>
-            <span class="ep-code-pill">${code}</span>
+        <article class="lib-card" data-id="${ep.id}">
+          <div class="lib-card-top">
+            <div class="lib-card-show">${escapeHtml(ep.show_title)}</div>
+            <span class="lib-code-pill">${escapeHtml(code)}</span>
           </div>
-          <div class="ep-item-title">${escapeHtml(title)}</div>
-          <div class="ep-item-meta">
-            <span>🔥 ${ep.phrase_count || 0} 短语 · 📘 ${ep.vocab_count || 0} 生词</span>
-            <span>${ep.mastered_count || 0}/${ep.total_items || 0}</span>
+          <div class="lib-card-sub">${escapeHtml(title)}</div>
+          <div class="lib-card-meta">
+            <span>${ep.phrase_count || 0} 短语 · ${ep.vocab_count || 0} 生词</span>
+            <span>已掌握 ${ep.mastered_count || 0}/${ep.total_items || 0}</span>
           </div>
-        </div>
+        </article>
       `;
     })
     .join("");
 
-  el.querySelectorAll(".ep-item").forEach((node) => {
+  el.querySelectorAll(".lib-card").forEach((node) => {
     node.addEventListener("click", () => {
-      $("episodesLayout")?.classList.add("mobile-show-detail");
+      state.episodeMode = "detail";
       selectEpisode(Number(node.dataset.id));
     });
   });
 }
 
-async function selectEpisode(episodeId) {
+async function selectEpisode(episodeId, switchToDetail = true) {
   state.activeEpisodeId = episodeId;
+  if (switchToDetail) state.episodeMode = "detail";
   state.revealedSpoilers.clear();
+  state.expandedVocabIds.clear();
   state.activeScript = null;
   state.scriptSpeakerFilter = "all";
   state.scriptSearch = "";
@@ -249,12 +300,12 @@ async function selectEpisode(episodeId) {
   state.scriptLookupLoading = false;
   state.scriptLookupTerm = "";
   hideSelectionFloat();
-  renderEpisodeList();
   state.activeEpisode = await api(`/api/episodes/${episodeId}`);
   if (state.episodeTab === "script") {
     state.activeScript = await api(`/api/episodes/${episodeId}/script`);
   }
   renderEpisodeDetail();
+  syncEpisodeModeVisibility();
 }
 
 function sourceLabel(src) {
@@ -289,9 +340,9 @@ const SPEAKER_PALETTE_DARK = [
 ];
 
 const THEME_META = {
-  light: { color: "#fafafa", icon: "☀️", label: "极简白" },
-  cream: { color: "#f5f2eb", icon: "🎞️", label: "奶油纸" },
-  dark: { color: "#0a0b0e", icon: "🌙", label: "极简黑" },
+  light: { color: "#fafafa", icon: "白", label: "极简白" },
+  cream: { color: "#f6f2ea", icon: "奶", label: "奶油纸" },
+  dark: { color: "#0b0c0f", icon: "黑", label: "极简黑" },
 };
 
 function getCurrentTheme() {
@@ -654,9 +705,9 @@ function renderScriptTabBody(ep) {
 function renderEpisodeDetail() {
   const ep = state.activeEpisode;
   if (!ep) return;
-  const scrollPanel = $("episodeDetailPanel");
+  const scrollPanel = $("view-episodes");
   const prevScrollTop = scrollPanel ? scrollPanel.scrollTop : 0;
-  $("episodeEmptyState").classList.add("hidden");
+  $("episodeEmptyState")?.classList.add("hidden");
   const container = $("episodeDetailContent");
   container.classList.remove("hidden");
 
@@ -673,69 +724,89 @@ function renderEpisodeDetail() {
     return true;
   });
 
+  const mediaCategoryLabel = ep.media_type === "movie" ? "英语电影" : "经典美剧";
+  const epSwitcherHtml =
+    state.episodes.length > 1
+      ? `<select class="ep-switcher-select" id="epQuickSwitcher" title="快速切换影片">
+          ${state.episodes
+            .map(
+              (item) =>
+                `<option value="${item.id}" ${item.id === ep.id ? "selected" : ""}>${escapeHtml(item.show_title)} · ${escapeHtml(formatMediaBadge(item))}</option>`
+            )
+            .join("")}
+        </select>`
+      : "";
+
   const vocabBodyHtml = `
-    <div class="toolbar">
-      <div class="filter-pills">
-        <button class="pill-btn ${state.filterCategory === "all" ? "active" : ""}" data-cat="all">全部 (${allItems.length})</button>
-        <button class="pill-btn ${state.filterCategory === "phrase" ? "active" : ""}" data-cat="phrase">🔥 口语短语 (${phraseCount})</button>
-        <button class="pill-btn ${state.filterCategory === "vocab" ? "active" : ""}" data-cat="vocab">📘 核心生词 (${vocabCount})</button>
-        <button class="pill-btn ${state.filterCategory === "plot" ? "active" : ""}" data-cat="plot">🎬 剧情词 (${plotCount})</button>
+    <div class="quiet-toolbar">
+      <div class="quiet-filters">
+        <button class="text-filter ${state.filterCategory === "all" ? "active" : ""}" data-cat="all">全部 (${allItems.length})</button>
+        <button class="text-filter ${state.filterCategory === "phrase" ? "active" : ""}" data-cat="phrase">短语 (${phraseCount})</button>
+        <button class="text-filter ${state.filterCategory === "vocab" ? "active" : ""}" data-cat="vocab">生词 (${vocabCount})</button>
+        ${plotCount ? `<button class="text-filter ${state.filterCategory === "plot" ? "active" : ""}" data-cat="plot">剧情 (${plotCount})</button>` : ""}
       </div>
-      <div class="toolbar-right">
-        <label class="toggle-pill">
+      <div class="quiet-right">
+        <label class="minimal-check">
           <input type="checkbox" id="chkSpoilerShield" ${state.spoilerShield ? "checked" : ""} />
-          <span>🛡️ 防剧透（隐藏原台词）</span>
+          <span>防剧透</span>
         </label>
-        <label class="toggle-pill">
+        <label class="minimal-check">
           <input type="checkbox" id="chkHideKnown" ${state.hideKnown ? "checked" : ""} />
           <span>隐藏已认识</span>
         </label>
       </div>
     </div>
 
-    <div class="vocab-grid">
+    <div class="phrase-stack">
       ${
         filtered.length
           ? filtered.map(renderVocabCard).join("")
-          : `<div class="empty-state" style="padding:40px;"><p>当前筛选条件下没有词条。</p></div>`
+          : `<div class="empty-state"><p>当前筛选条件下没有词条。</p></div>`
       }
     </div>
   `;
 
   container.innerHTML = `
-    <button class="mobile-back-btn" id="btnMobileBackToList">← 返回剧集列表</button>
-    <div class="ep-header">
-      <div>
-        <div class="ep-header-title">
-          <h1>${escapeHtml(ep.show_title)}</h1>
-          <span class="ep-code-pill">${code}</span>
-          <span class="badge badge-diff">${sourceLabel(ep.source_type)}</span>
-        </div>
-        ${ep.episode_title ? `<div class="ep-subtitle">${escapeHtml(ep.episode_title)}</div>` : ""}
-        ${ep.summary_zh ? `<div class="ep-summary">💡 ${escapeHtml(ep.summary_zh)}</div>` : ""}
+    <div class="ep-top-bar">
+      <div class="breadcrumb" style="margin-bottom:0;">
+        <button class="breadcrumb-link" id="btnBackToLibrary" type="button">我的片库</button>
+        <span>/</span>
+        <span>${mediaCategoryLabel}</span>
       </div>
-      <div class="ep-header-actions">
-        <button class="btn-primary-sm" id="btnStudyThisEp">🎧 本集盲听刷卡</button>
-        <button class="btn-secondary-sm" id="btnRegenEp" title="按当前词汇水平和已知词库重新生成高质量词表">🔄 重新生成</button>
-        <button class="btn-danger-sm" id="btnDeleteEp">删除</button>
+      <div class="ep-top-actions">
+        ${epSwitcherHtml}
+        <button class="btn-ghost-sm" id="btnStudyThisEp" type="button">盲听</button>
+        <button class="btn-ghost-sm" id="btnRegenEp" type="button" title="按当前词汇水平重新生成词表">重生成</button>
+        <button class="btn-danger-sm" id="btnDeleteEp" type="button">删除</button>
       </div>
     </div>
 
-    <div class="ep-tabs">
-      <button class="ep-tab-btn ${state.episodeTab === "vocab" ? "active" : ""}" data-ep-tab="vocab">
-        📚 精选生词与短语 (${allItems.length})
+    <div class="ep-title-block">
+      <h1 class="editorial-title">${escapeHtml(ep.show_title)} · ${escapeHtml(code)}</h1>
+      ${ep.episode_title ? `<div class="ep-title-sub">${escapeHtml(ep.episode_title)}</div>` : ""}
+    </div>
+
+    <div class="segmented-control" role="tablist">
+      <button class="seg-btn ${state.episodeTab === "vocab" ? "active" : ""}" data-ep-tab="vocab" type="button">
+        精选短语
       </button>
-      <button class="ep-tab-btn ${state.episodeTab === "script" ? "active" : ""}" data-ep-tab="script">
-        📜 整集剧本 · 带说话人 ${scriptCount ? `(${scriptCount} 句)` : ""}
+      <button class="seg-btn ${state.episodeTab === "script" ? "active" : ""}" data-ep-tab="script" type="button">
+        整集剧本${scriptCount ? ` (${scriptCount})` : ""}
       </button>
     </div>
 
     ${state.episodeTab === "vocab" ? vocabBodyHtml : renderScriptTabBody(ep)}
   `;
 
-  // Mobile back button
-  $("btnMobileBackToList")?.addEventListener("click", () => {
-    $("episodesLayout")?.classList.remove("mobile-show-detail");
+  // Back to library grid
+  $("btnBackToLibrary")?.addEventListener("click", () => {
+    state.episodeMode = "library";
+    syncEpisodeModeVisibility();
+  });
+
+  // Quick episode switcher dropdown
+  $("epQuickSwitcher")?.addEventListener("change", (e) => {
+    selectEpisode(Number(e.target.value));
   });
 
   // Tab switch events
@@ -760,37 +831,49 @@ function renderEpisodeDetail() {
   $("btnRegenEp").addEventListener("click", async () => {
     const btn = $("btnRegenEp");
     btn.disabled = true;
-    btn.textContent = "⏳ 生成中...";
+    btn.textContent = "生成中...";
     try {
       const updated = await api(`/api/episodes/${ep.id}/regenerate`, { method: "POST" });
-      toast(`已重新生成 ${updated.items?.length || 0} 个高价值词条（已自动过滤基础词）`, "success");
+      toast(`已重新生成 ${updated.items?.length || 0} 个精选词条`, "success");
       await loadEpisodes(updated.id);
     } catch (err) {
       toast(err.message, "error");
       btn.disabled = false;
-      btn.textContent = "🔄 重新生成";
+      btn.textContent = "重生成";
     }
   });
 
   $("btnDeleteEp").addEventListener("click", async () => {
-    if (!confirm(`确定删除《${ep.show_title} ${code}》的学习记录吗？`)) return;
+    if (!confirm(`确定删除《${ep.show_title} · ${code}》吗？`)) return;
     await api(`/api/episodes/${ep.id}`, { method: "DELETE" });
-    toast("已删除该剧集记录", "success");
+    toast("已删除该记录", "success");
     state.activeEpisodeId = null;
+    state.episodeMode = "library";
     await loadEpisodes();
   });
 
-  // Shared audio buttons (works in both vocab cards & script lines!)
+  // Shared audio buttons (works in both phrase cards & script lines)
   container.querySelectorAll("[data-play-text]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
       playAudio(btn.dataset.playText, btn.dataset.slow === "true", btn);
     });
   });
 
   if (state.episodeTab === "vocab") {
-    container.querySelectorAll(".pill-btn").forEach((b) => {
+    container.querySelectorAll("[data-cat]").forEach((b) => {
       b.addEventListener("click", () => {
         state.filterCategory = b.dataset.cat;
+        renderEpisodeDetail();
+      });
+    });
+
+    // Click phrase card header to toggle clean details drawer
+    container.querySelectorAll("[data-toggle-card]").forEach((row) => {
+      row.addEventListener("click", () => {
+        const id = Number(row.dataset.toggleCard);
+        if (state.expandedVocabIds.has(id)) state.expandedVocabIds.delete(id);
+        else state.expandedVocabIds.add(id);
         renderEpisodeDetail();
       });
     });
@@ -1061,14 +1144,20 @@ function renderEpisodeDetail() {
   }
 }
 
-function renderVocabCard(item) {
-  const catBadge =
-    item.category === "phrase"
-      ? `<span class="badge badge-phrase">🔥 口语短语</span>`
-      : item.category === "vocab"
-      ? `<span class="badge badge-vocab">📘 核心生词</span>`
-      : `<span class="badge badge-plot">🎬 剧情词</span>`;
+function concisePronCue(item) {
+  const tip = (item.pronunciation_tip || "").trim();
+  if (tip) {
+    // Take concise first clause (<= 28 chars) so the card stays clean like Scheme 1
+    const first = tip.split(/[。；;，,]/)[0].trim();
+    return first.length > 30 ? first.slice(0, 30) + "…" : first;
+  }
+  if (item.phonetic) return item.phonetic;
+  if (item.category === "phrase") return "口语短语";
+  if (item.category === "plot") return "剧情词";
+  return item.difficulty || "核心生词";
+}
 
+function renderVocabCard(item) {
   const statusClass =
     item.status === "known"
       ? "is-known"
@@ -1078,43 +1167,41 @@ function renderVocabCard(item) {
       ? "is-mastered"
       : "";
 
+  const isExpanded = state.expandedVocabIds.has(item.id);
   const showOriginal = !state.spoilerShield || state.revealedSpoilers.has(item.id);
+  const cue = concisePronCue(item);
+  const catLabel =
+    item.category === "phrase" ? "口语短语" : item.category === "vocab" ? "核心生词" : "剧情词";
 
-  return `
-    <article class="vocab-card ${statusClass}">
-      <div class="vocab-top">
-        <div class="vocab-term-block">
-          <span class="vocab-term selectable">${escapeHtml(item.term)}</span>
-          ${item.phonetic ? `<span class="vocab-phonetic">${escapeHtml(item.phonetic)}</span>` : ""}
-          ${catBadge}
-          ${item.difficulty ? `<span class="badge badge-diff">${escapeHtml(item.difficulty)}</span>` : ""}
-          ${item.seen_before ? `<span class="badge badge-recur">🔁 曾在 ${escapeHtml(item.seen_before)} 学过</span>` : ""}
+  const statusTag =
+    item.status === "mastered"
+      ? `<span class="phrase-status-dot">✓ 已掌握</span>`
+      : item.status === "starred"
+      ? `<span class="phrase-status-dot starred">★ 重点</span>`
+      : "";
+
+  const drawerHtml = isExpanded
+    ? `
+      <div class="phrase-drawer">
+        <div class="drawer-meta-line">
+          <span class="drawer-tag">${catLabel}</span>
+          ${item.difficulty ? `<span class="drawer-tag">${escapeHtml(item.difficulty)}</span>` : ""}
+          ${item.phonetic ? `<span>${escapeHtml(item.phonetic)}</span>` : ""}
+          ${item.seen_before ? `<span class="drawer-tag">曾在 ${escapeHtml(item.seen_before)} 学过</span>` : ""}
         </div>
-        <div class="audio-controls">
-          <button class="btn-audio" data-play-text="${escapeHtml(item.term)}" data-slow="false">🔊 朗读</button>
-          <button class="btn-audio" data-play-text="${escapeHtml(item.term)}" data-slow="true">🐢 慢速</button>
-        </div>
-      </div>
 
-      <div class="vocab-meaning selectable">${escapeHtml(item.meaning_zh)}</div>
-      ${item.nuance_note ? `<div class="vocab-nuance">${escapeHtml(item.nuance_note)}</div>` : ""}
+        ${item.pronunciation_tip ? `<div class="drawer-note"><strong>连读 / 发音：</strong>${escapeHtml(item.pronunciation_tip)}</div>` : ""}
+        ${item.nuance_note ? `<div class="drawer-note">${escapeHtml(item.nuance_note)}</div>` : ""}
 
-      ${
-        item.pronunciation_tip
-          ? `<div class="pron-tip">👂 <strong>听力连读提示：</strong>${escapeHtml(item.pronunciation_tip)}</div>`
-          : ""
-      }
-
-      <div class="examples-box">
         ${
           item.safe_example
             ? `
           <div class="example-row">
             <div class="example-head">
-              <span class="example-tag">✨ 无剧透生活例句</span>
-              <div class="audio-controls">
-                <button class="btn-audio" data-play-text="${escapeHtml(item.safe_example)}" data-slow="false">🔊 听句</button>
-                <button class="btn-audio" data-play-text="${escapeHtml(item.safe_example)}" data-slow="true">🐢 慢速</button>
+              <span class="example-tag">无剧透例句</span>
+              <div class="drawer-actions-right">
+                <button class="btn-audio" data-play-text="${escapeHtml(item.safe_example)}" data-slow="false" type="button">朗读</button>
+                <button class="btn-audio" data-play-text="${escapeHtml(item.safe_example)}" data-slow="true" type="button">慢速</button>
               </div>
             </div>
             <div class="example-en selectable">${escapeHtml(item.safe_example)}</div>
@@ -1127,33 +1214,70 @@ function renderVocabCard(item) {
           item.original_line
             ? showOriginal
               ? `
-                <div class="example-row" style="border-color: var(--spoiler-border);background: var(--spoiler-bg);">
+                <div class="example-row spoiler-box">
                   <div class="example-head">
-                    <span class="example-tag" style="color:var(--spoiler-fg);">🎬 本集原剧台词</span>
-                    <div class="audio-controls">
-                      <button class="btn-audio" data-play-text="${escapeHtml(item.original_line)}" data-slow="false">🔊 听原句</button>
-                      <button class="btn-audio" data-play-text="${escapeHtml(item.original_line)}" data-slow="true">🐢 慢速</button>
+                    <span class="example-tag" style="color:var(--spoiler-fg);">原剧台词</span>
+                    <div class="drawer-actions-right">
+                      <button class="btn-audio" data-play-text="${escapeHtml(item.original_line)}" data-slow="false" type="button">朗读</button>
+                      <button class="btn-audio" data-play-text="${escapeHtml(item.original_line)}" data-slow="true" type="button">慢速</button>
                     </div>
                   </div>
                   <div class="example-en selectable">${escapeHtml(item.original_line)}</div>
                   <div class="example-zh">${escapeHtml(item.original_line_zh)}</div>
                 </div>`
-              : `<div class="spoiler-mask" data-reveal-spoiler="${item.id}">🛡️ 防剧透已隐藏原剧台词 · 点击查看剧中原句</div>`
+              : `<div class="spoiler-mask" data-reveal-spoiler="${item.id}">防剧透已隐藏原剧台词 · 点击查看</div>`
             : ""
         }
-      </div>
 
-      <div class="vocab-actions">
-        <button class="action-btn ${item.status === "starred" ? "active-star" : ""}" data-item-id="${item.id}" data-set-status="${item.status === "starred" ? "learning" : "starred"}">
-          ${item.status === "starred" ? "★ 已重点收藏" : "☆ 重点收藏"}
-        </button>
-        <button class="action-btn ${item.status === "mastered" ? "active-master" : ""}" data-item-id="${item.id}" data-set-status="${item.status === "mastered" ? "learning" : "mastered"}">
-          ${item.status === "mastered" ? "✅ 已掌握" : "✓ 标记学会"}
-        </button>
-        <button class="action-btn ${item.status === "known" ? "active-known" : ""}" data-item-id="${item.id}" data-set-status="known">
-          👋 早就认识（永久跳过）
+        <div class="drawer-actions">
+          <div class="drawer-actions-left">
+            <button class="btn-audio" data-play-text="${escapeHtml(item.term)}" data-slow="true" type="button">慢速朗读</button>
+          </div>
+          <div class="drawer-actions-right">
+            <button class="action-btn ${item.status === "starred" ? "active-star" : ""}" data-item-id="${item.id}" data-set-status="${item.status === "starred" ? "learning" : "starred"}" type="button">
+              ${item.status === "starred" ? "★ 已收藏" : "☆ 收藏"}
+            </button>
+            <button class="action-btn ${item.status === "mastered" ? "active-master" : ""}" data-item-id="${item.id}" data-set-status="${item.status === "mastered" ? "learning" : "mastered"}" type="button">
+              ${item.status === "mastered" ? "✓ 已掌握" : "标记学会"}
+            </button>
+            <button class="action-btn" data-item-id="${item.id}" data-set-status="known" type="button">
+              早就认识
+            </button>
+          </div>
+        </div>
+      </div>
+    `
+    : "";
+
+  return `
+    <article class="phrase-card ${statusClass}">
+      <div class="phrase-card-main" data-toggle-card="${item.id}" title="点击展开例句与操作">
+        <div class="phrase-card-body">
+          <div class="phrase-title-row">
+            <span class="phrase-term selectable">${escapeHtml(item.term)}</span>
+            ${statusTag}
+          </div>
+          <div class="phrase-cue-row">
+            <span class="pron-pill">${escapeHtml(cue)}</span>
+          </div>
+          <div class="phrase-meaning selectable">${escapeHtml(item.meaning_zh)}</div>
+        </div>
+        <button
+          class="speaker-icon-btn"
+          data-play-text="${escapeHtml(item.term)}"
+          data-slow="false"
+          type="button"
+          title="朗读发音"
+          aria-label="朗读 ${escapeHtml(item.term)}"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
         </button>
       </div>
+      ${drawerHtml}
     </article>
   `;
 }
@@ -1799,7 +1923,7 @@ async function loadMobileConnectView() {
 // ---------- Auth & Cloud Sync ----------
 function formatMediaBadge(ep) {
   if (ep.media_type === "movie") {
-    return ep.episode && ep.episode > 1900 ? `🎬 电影 · ${ep.episode}` : "🎬 电影";
+    return ep.episode && ep.episode > 1900 ? `电影 · ${ep.episode}` : "电影";
   }
   return `S${String(ep.season).padStart(2, "0")}E${String(ep.episode).padStart(2, "0")}`;
 }
@@ -1840,20 +1964,20 @@ function renderAccountBadge() {
   const cloudUrl = getEffectiveCloudDisplayUrl();
   if (u) {
     $("accountName").textContent = u.display_name || u.username;
-    $("accountSub").textContent = cloudUrl ? "☁️ 云端实时同步已开启" : "✅ 本地模式已登录";
-    if ($("btnMobileAccount")) $("btnMobileAccount").textContent = `👤 ${u.display_name || u.username}`;
+    $("accountSub").textContent = cloudUrl ? "云端已同步" : "本地已登录";
+    if ($("btnMobileAccount")) $("btnMobileAccount").textContent = u.display_name || u.username;
     $("authLoggedInActions")?.classList.remove("hidden");
     if ($("authCurrentInfo")) $("authCurrentInfo").textContent = `当前账号：${u.username}`;
   } else {
-    $("accountName").textContent = state.requireAuth ? "请登录账号" : "未登录";
-    $("accountSub").textContent = cloudUrl ? "☁️ 云端已就绪 · 点击登录同步" : "点击登录 · 跨端同步数据";
-    if ($("btnMobileAccount")) $("btnMobileAccount").textContent = "👤 登录";
+    $("accountName").textContent = state.requireAuth ? "请登录" : "未登录";
+    $("accountSub").textContent = cloudUrl ? "点击登录同步" : "本地模式";
+    if ($("btnMobileAccount")) $("btnMobileAccount").textContent = "登录";
     $("authLoggedInActions")?.classList.add("hidden");
   }
   if ($("settingCloudUrl")) $("settingCloudUrl").value = cloudUrl || DEFAULT_CLOUD_SERVER;
   if ($("cloudUrlHint")) {
     $("cloudUrlHint").textContent = cloudUrl
-      ? `☁️ 已自动连接云端同步服务器：${cloudUrl}（手机/电脑同账号实时同步）`
+      ? `已自动连接云端同步服务器：${cloudUrl}（手机与电脑同账号实时同步）`
       : "当前处于本地离线模式（填入云端网址即可恢复云同步）";
   }
 }
@@ -2096,11 +2220,23 @@ function bindGlobalEvents() {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
 
-  $("btnOpenGenerate").addEventListener("click", () => switchView("generate"));
+  $("brandHome")?.addEventListener("click", () => {
+    state.episodeMode = "library";
+    switchView("episodes");
+  });
+  $("btnEmptyNew")?.addEventListener("click", () => switchView("generate"));
+  $("libraryFilterBar")?.querySelectorAll("[data-lib-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.libraryFilter = btn.dataset.libFilter;
+      renderEpisodeList();
+    });
+  });
+
+  $("btnOpenGenerate")?.addEventListener("click", () => switchView("generate"));
   $("btnMobileNewEp")?.addEventListener("click", () => switchView("generate"));
-  $("btnQuickNew").addEventListener("click", () => switchView("generate"));
-  $("apiStatusCard").addEventListener("click", () => switchView("settings"));
-  $("btnJumpSettingsFromGen").addEventListener("click", () => switchView("settings"));
+  $("btnQuickNew")?.addEventListener("click", () => switchView("generate"));
+  $("apiStatusCard")?.addEventListener("click", () => switchView("settings"));
+  $("btnJumpSettingsFromGen")?.addEventListener("click", () => switchView("settings"));
   $("btnOpenPlacementFromSettings")?.addEventListener("click", () => {
     state.placementStep = "intro";
     switchView("placement");
