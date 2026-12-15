@@ -250,7 +250,12 @@ def _public_user(u: Dict[str, Any]) -> Dict[str, Any]:
 # ---------- Auth Routes ----------
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
-    return {"status": "ok", "app": "BingeFluent", "require_auth": REQUIRE_AUTH}
+    return {
+        "status": "ok",
+        "app": "BingeFluent",
+        "require_auth": REQUIRE_AUTH,
+        "db_backend": "postgresql" if db.is_postgres() else "sqlite",
+    }
 
 
 @app.get("/api/auth/me")

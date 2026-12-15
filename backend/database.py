@@ -1,116 +1,257 @@
 import json
+import os
 import sqlite3
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from backend.config import DB_FILE
 
 
-def get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
+def _get_database_url() -> str:
+    raw = (os.environ.get("DATABASE_URL") or "").strip()
+    if raw.startswith("postgres://"):
+        raw = "postgresql://" + raw[len("postgres://") :]
+    return raw
 
 
-def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+def is_postgres() -> bool:
+    url = _get_database_url()
+    return url.startswith("postgresql://")
+
+
+class _DBWrapper:
+    """Thin dual-backend wrapper so the exact same code runs on PostgreSQL (cloud) and SQLite (local)."""
+
+    def __init__(self) -> None:
+        self.pg = is_postgres()
+        if self.pg:
+            import psycopg
+            from psycopg.rows import dict_row
+
+            self.conn = psycopg.connect(_get_database_url(), row_factory=dict_row)
+        else:
+            self.conn = sqlite3.connect(DB_FILE)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA foreign_keys = ON;")
+
+    def _sql(self, query: str) -> str:
+        return query.replace("?", "%s") if self.pg else query
+
+    def execute(self, query: str, params: Sequence[Any] = ()) -> Any:
+        q = self._sql(query)
+        if self.pg:
+            cur = self.conn.cursor()
+            cur.execute(q, params)
+            return cur
+        return self.conn.execute(q, params)
+
+    def insert_returning_id(self, query: str, params: Sequence[Any] = ()) -> int:
+        if self.pg:
+            q = self._sql(query).rstrip().rstrip(";") + " RETURNING id"
+            cur = self.conn.cursor()
+            cur.execute(q, params)
+            row = cur.fetchone()
+            return int(row["id"])
+        cur = self.conn.execute(query, params)
+        return int(cur.lastrowid)
+
+    def commit(self) -> None:
+        self.conn.commit()
+
+    def close(self) -> None:
+        self.conn.close()
+
+
+def get_db() -> _DBWrapper:
+    return _DBWrapper()
+
+
+SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    email TEXT UNIQUE,
+    password_hash TEXT NOT NULL DEFAULT '',
+    oauth_provider TEXT DEFAULT '',
+    oauth_sub TEXT DEFAULT '',
+    display_name TEXT NOT NULL DEFAULT '',
+    settings_json TEXT DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS episodes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    show_query TEXT NOT NULL,
+    show_title TEXT NOT NULL,
+    season INTEGER NOT NULL DEFAULT 1,
+    episode INTEGER NOT NULL DEFAULT 1,
+    episode_title TEXT DEFAULT '',
+    source_type TEXT DEFAULT 'transcript',
+    source_url TEXT DEFAULT '',
+    summary_zh TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vocab_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    episode_id INTEGER NOT NULL,
+    term TEXT NOT NULL,
+    term_key TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'phrase',
+    phonetic TEXT DEFAULT '',
+    pronunciation_tip TEXT DEFAULT '',
+    meaning_zh TEXT NOT NULL,
+    nuance_note TEXT DEFAULT '',
+    safe_example TEXT DEFAULT '',
+    safe_example_zh TEXT DEFAULT '',
+    original_line TEXT DEFAULT '',
+    original_line_zh TEXT DEFAULT '',
+    difficulty TEXT DEFAULT 'B2',
+    frequency_rank INTEGER DEFAULT 5,
+    status TEXT NOT NULL DEFAULT 'learning',
+    next_review_at TEXT,
+    interval_days INTEGER NOT NULL DEFAULT 0,
+    ease_factor REAL NOT NULL DEFAULT 2.5,
+    review_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (episode_id) REFERENCES episodes(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_vocab_episode ON vocab_items(episode_id);
+CREATE INDEX IF NOT EXISTS idx_vocab_term_key ON vocab_items(term_key);
+CREATE INDEX IF NOT EXISTS idx_vocab_status ON vocab_items(status);
+
+CREATE TABLE IF NOT EXISTS known_words (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    term_key TEXT NOT NULL,
+    display_term TEXT NOT NULL,
+    added_at TEXT NOT NULL,
+    UNIQUE(user_id, term_key)
+);
+
+CREATE TABLE IF NOT EXISTS script_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    episode_id INTEGER NOT NULL,
+    line_no INTEGER NOT NULL,
+    speaker TEXT NOT NULL DEFAULT '',
+    text_en TEXT NOT NULL,
+    text_zh TEXT DEFAULT '',
+    is_stage INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (episode_id) REFERENCES episodes(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_script_episode ON script_lines(episode_id, line_no);
+"""
+
+POSTGRES_STATEMENTS = [
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        id SERIAL PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        email TEXT UNIQUE,
+        password_hash TEXT NOT NULL DEFAULT '',
+        oauth_provider TEXT DEFAULT '',
+        oauth_sub TEXT DEFAULT '',
+        display_name TEXT NOT NULL DEFAULT '',
+        settings_json TEXT DEFAULT '{}',
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS episodes (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL DEFAULT 0,
+        show_query TEXT NOT NULL,
+        show_title TEXT NOT NULL,
+        season INTEGER NOT NULL DEFAULT 1,
+        episode INTEGER NOT NULL DEFAULT 1,
+        episode_title TEXT DEFAULT '',
+        source_type TEXT DEFAULT 'transcript',
+        source_url TEXT DEFAULT '',
+        summary_zh TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS vocab_items (
+        id SERIAL PRIMARY KEY,
+        episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+        term TEXT NOT NULL,
+        term_key TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'phrase',
+        phonetic TEXT DEFAULT '',
+        pronunciation_tip TEXT DEFAULT '',
+        meaning_zh TEXT NOT NULL,
+        nuance_note TEXT DEFAULT '',
+        safe_example TEXT DEFAULT '',
+        safe_example_zh TEXT DEFAULT '',
+        original_line TEXT DEFAULT '',
+        original_line_zh TEXT DEFAULT '',
+        difficulty TEXT DEFAULT 'B2',
+        frequency_rank INTEGER DEFAULT 5,
+        status TEXT NOT NULL DEFAULT 'learning',
+        next_review_at TEXT,
+        interval_days INTEGER NOT NULL DEFAULT 0,
+        ease_factor DOUBLE PRECISION NOT NULL DEFAULT 2.5,
+        review_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS known_words (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL DEFAULT 0,
+        term_key TEXT NOT NULL,
+        display_term TEXT NOT NULL,
+        added_at TEXT NOT NULL,
+        UNIQUE(user_id, term_key)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS script_lines (
+        id SERIAL PRIMARY KEY,
+        episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+        line_no INTEGER NOT NULL,
+        speaker TEXT NOT NULL DEFAULT '',
+        text_en TEXT NOT NULL,
+        text_zh TEXT DEFAULT '',
+        is_stage INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_episodes_user ON episodes(user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_vocab_episode ON vocab_items(episode_id)",
+    "CREATE INDEX IF NOT EXISTS idx_vocab_term_key ON vocab_items(term_key)",
+    "CREATE INDEX IF NOT EXISTS idx_vocab_status ON vocab_items(status)",
+    "CREATE INDEX IF NOT EXISTS idx_known_user ON known_words(user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_script_episode ON script_lines(episode_id, line_no)",
+]
+
+
+def _sqlite_table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
     rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
     return {r["name"] for r in rows}
 
 
 def init_db() -> None:
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT NOT NULL UNIQUE,
-            email TEXT UNIQUE,
-            password_hash TEXT NOT NULL DEFAULT '',
-            oauth_provider TEXT DEFAULT '',
-            oauth_sub TEXT DEFAULT '',
-            display_name TEXT NOT NULL DEFAULT '',
-            settings_json TEXT DEFAULT '{}',
-            created_at TEXT NOT NULL
-        );
+    db = get_db()
+    if db.pg:
+        for stmt in POSTGRES_STATEMENTS:
+            db.execute(stmt)
+        db.commit()
+        db.close()
+        return
 
-        CREATE TABLE IF NOT EXISTS episodes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL DEFAULT 0,
-            show_query TEXT NOT NULL,
-            show_title TEXT NOT NULL,
-            season INTEGER NOT NULL DEFAULT 1,
-            episode INTEGER NOT NULL DEFAULT 1,
-            episode_title TEXT DEFAULT '',
-            source_type TEXT DEFAULT 'transcript',
-            source_url TEXT DEFAULT '',
-            summary_zh TEXT DEFAULT '',
-            created_at TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS vocab_items (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            episode_id INTEGER NOT NULL,
-            term TEXT NOT NULL,
-            term_key TEXT NOT NULL,
-            category TEXT NOT NULL DEFAULT 'phrase',
-            phonetic TEXT DEFAULT '',
-            pronunciation_tip TEXT DEFAULT '',
-            meaning_zh TEXT NOT NULL,
-            nuance_note TEXT DEFAULT '',
-            safe_example TEXT DEFAULT '',
-            safe_example_zh TEXT DEFAULT '',
-            original_line TEXT DEFAULT '',
-            original_line_zh TEXT DEFAULT '',
-            difficulty TEXT DEFAULT 'B2',
-            frequency_rank INTEGER DEFAULT 5,
-            status TEXT NOT NULL DEFAULT 'learning',
-            next_review_at TEXT,
-            interval_days INTEGER NOT NULL DEFAULT 0,
-            ease_factor REAL NOT NULL DEFAULT 2.5,
-            review_count INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY (episode_id) REFERENCES episodes(id) ON DELETE CASCADE
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_vocab_episode ON vocab_items(episode_id);
-        CREATE INDEX IF NOT EXISTS idx_vocab_term_key ON vocab_items(term_key);
-        CREATE INDEX IF NOT EXISTS idx_vocab_status ON vocab_items(status);
-
-        CREATE TABLE IF NOT EXISTS known_words (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL DEFAULT 0,
-            term_key TEXT NOT NULL,
-            display_term TEXT NOT NULL,
-            added_at TEXT NOT NULL,
-            UNIQUE(user_id, term_key)
-        );
-
-        CREATE TABLE IF NOT EXISTS script_lines (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            episode_id INTEGER NOT NULL,
-            line_no INTEGER NOT NULL,
-            speaker TEXT NOT NULL DEFAULT '',
-            text_en TEXT NOT NULL,
-            text_zh TEXT DEFAULT '',
-            is_stage INTEGER NOT NULL DEFAULT 0,
-            FOREIGN KEY (episode_id) REFERENCES episodes(id) ON DELETE CASCADE
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_script_episode ON script_lines(episode_id, line_no);
-        """
-    )
-
-    # Lightweight migrations for existing local SQLite databases
-    ep_cols = _table_columns(conn, "episodes")
+    # SQLite init + lightweight migration for older local DBs
+    db.conn.executescript(SQLITE_SCHEMA)
+    ep_cols = _sqlite_table_columns(db.conn, "episodes")
     if "user_id" not in ep_cols:
-        conn.execute("ALTER TABLE episodes ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0")
+        db.conn.execute("ALTER TABLE episodes ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0")
 
-    kw_cols = _table_columns(conn, "known_words")
+    kw_cols = _sqlite_table_columns(db.conn, "known_words")
     if "user_id" not in kw_cols:
-        # Rebuild known_words with composite UNIQUE(user_id, term_key) preserving all existing rows as user_id=0
-        conn.executescript(
+        db.conn.executescript(
             """
             CREATE TABLE known_words_v2 (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -127,15 +268,32 @@ def init_db() -> None:
             """
         )
 
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_episodes_user ON episodes(user_id)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_known_user ON known_words(user_id)")
-    conn.commit()
-    conn.close()
+    db.conn.execute("CREATE INDEX IF NOT EXISTS idx_episodes_user ON episodes(user_id)")
+    db.conn.execute("CREATE INDEX IF NOT EXISTS idx_known_user ON known_words(user_id)")
+    db.commit()
+    db.close()
     seed_demo_episode_if_empty(user_id=0)
 
 
 def normalize_term(term: str) -> str:
     return " ".join(term.strip().lower().split())
+
+
+def _insert_known_ignore(db: _DBWrapper, user_id: int, term_key: str, display_term: str, now_iso: str) -> None:
+    if db.pg:
+        db.execute(
+            """
+            INSERT INTO known_words (user_id, term_key, display_term, added_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (user_id, term_key) DO NOTHING
+            """,
+            (user_id, term_key, display_term, now_iso),
+        )
+    else:
+        db.execute(
+            "INSERT OR IGNORE INTO known_words (user_id, term_key, display_term, added_at) VALUES (?, ?, ?, ?)",
+            (user_id, term_key, display_term, now_iso),
+        )
 
 
 # ---------- Users & Multi-User Settings ----------
@@ -149,11 +307,10 @@ def create_user(
 ) -> Dict[str, Any]:
     uname = username.strip().lower()
     now = datetime.now().isoformat(timespec="seconds")
-    conn = get_conn()
-    cur = conn.cursor()
+    db = get_db()
 
-    existing_count = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-    cur.execute(
+    existing_count = db.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
+    user_id = db.insert_returning_id(
         """
         INSERT INTO users (username, email, password_hash, oauth_provider, oauth_sub, display_name, settings_json, created_at)
         VALUES (?, ?, ?, ?, ?, ?, '{}', ?)
@@ -168,19 +325,24 @@ def create_user(
             now,
         ),
     )
-    user_id = cur.lastrowid
 
-    # If this is the very first user created on an existing local database,
-    # seamlessly claim all existing local (user_id=0) episodes & known words!
     if existing_count == 0:
-        cur.execute("UPDATE episodes SET user_id = ? WHERE user_id = 0", (user_id,))
-        cur.execute("UPDATE OR IGNORE known_words SET user_id = ? WHERE user_id = 0", (user_id,))
-    conn.commit()
+        db.execute("UPDATE episodes SET user_id = ? WHERE user_id = 0", (user_id,))
+        db.execute(
+            """
+            DELETE FROM known_words
+            WHERE user_id = 0 AND term_key IN (SELECT term_key FROM known_words WHERE user_id = ?)
+            """,
+            (user_id,),
+        )
+        db.execute("UPDATE known_words SET user_id = ? WHERE user_id = 0", (user_id,))
+    db.commit()
 
-    # Seed the demo episode for brand new users who have 0 episodes
-    ep_cnt = cur.execute("SELECT COUNT(*) FROM episodes WHERE user_id = ?", (user_id,)).fetchone()[0]
-    row = cur.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    conn.close()
+    ep_cnt = db.execute(
+        "SELECT COUNT(*) AS cnt FROM episodes WHERE user_id = ?", (user_id,)
+    ).fetchone()["cnt"]
+    row = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    db.close()
 
     if ep_cnt == 0:
         seed_demo_episode_if_empty(user_id=user_id)
@@ -190,19 +352,19 @@ def create_user(
 
 def get_user_by_login(identifier: str) -> Optional[Dict[str, Any]]:
     ident = identifier.strip().lower()
-    conn = get_conn()
-    row = conn.execute(
+    db = get_db()
+    row = db.execute(
         "SELECT * FROM users WHERE username = ? OR email = ? LIMIT 1",
         (ident, ident),
     ).fetchone()
-    conn.close()
+    db.close()
     return dict(row) if row else None
 
 
 def get_user_by_id(user_id: int) -> Optional[Dict[str, Any]]:
-    conn = get_conn()
-    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    conn.close()
+    db = get_db()
+    row = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    db.close()
     return dict(row) if row else None
 
 
@@ -221,33 +383,33 @@ def get_user_settings_dict(user_id: int) -> Dict[str, Any]:
 def save_user_settings_dict(user_id: int, settings_dict: Dict[str, Any]) -> None:
     if user_id <= 0:
         return
-    conn = get_conn()
-    conn.execute(
+    db = get_db()
+    db.execute(
         "UPDATE users SET settings_json = ? WHERE id = ?",
         (json.dumps(settings_dict, ensure_ascii=False), user_id),
     )
-    conn.commit()
-    conn.close()
+    db.commit()
+    db.close()
 
 
 # ---------- Known Words ----------
 def get_known_terms(user_id: int = 0) -> List[str]:
-    conn = get_conn()
-    rows = conn.execute(
+    db = get_db()
+    rows = db.execute(
         "SELECT display_term FROM known_words WHERE user_id = ? ORDER BY added_at DESC",
         (user_id,),
     ).fetchall()
-    conn.close()
+    db.close()
     return [r["display_term"] for r in rows]
 
 
 def get_known_word_records(user_id: int = 0) -> List[Dict[str, Any]]:
-    conn = get_conn()
-    rows = conn.execute(
+    db = get_db()
+    rows = db.execute(
         "SELECT id, term_key, display_term, added_at FROM known_words WHERE user_id = ? ORDER BY added_at DESC",
         (user_id,),
     ).fetchall()
-    conn.close()
+    db.close()
     return [dict(r) for r in rows]
 
 
@@ -256,31 +418,28 @@ def add_known_word(term: str, user_id: int = 0) -> None:
     if not key:
         return
     now = datetime.now().isoformat(timespec="seconds")
-    conn = get_conn()
-    conn.execute(
-        "INSERT OR IGNORE INTO known_words (user_id, term_key, display_term, added_at) VALUES (?, ?, ?, ?)",
-        (user_id, key, term.strip(), now),
-    )
-    conn.execute(
+    db = get_db()
+    _insert_known_ignore(db, user_id, key, term.strip(), now)
+    db.execute(
         """
         UPDATE vocab_items SET status = 'known'
         WHERE term_key = ? AND episode_id IN (SELECT id FROM episodes WHERE user_id = ?)
         """,
         (key, user_id),
     )
-    conn.commit()
-    conn.close()
+    db.commit()
+    db.close()
 
 
 def remove_known_word(word_id: int, user_id: int = 0) -> None:
-    conn = get_conn()
-    row = conn.execute(
+    db = get_db()
+    row = db.execute(
         "SELECT term_key FROM known_words WHERE id = ? AND user_id = ?",
         (word_id, user_id),
     ).fetchone()
     if row:
-        conn.execute("DELETE FROM known_words WHERE id = ? AND user_id = ?", (word_id, user_id))
-        conn.execute(
+        db.execute("DELETE FROM known_words WHERE id = ? AND user_id = ?", (word_id, user_id))
+        db.execute(
             """
             UPDATE vocab_items SET status = 'learning'
             WHERE term_key = ? AND status = 'known'
@@ -288,8 +447,8 @@ def remove_known_word(word_id: int, user_id: int = 0) -> None:
             """,
             (row["term_key"], user_id),
         )
-    conn.commit()
-    conn.close()
+    db.commit()
+    db.close()
 
 
 # ---------- Episodes & Vocab ----------
@@ -306,17 +465,16 @@ def create_episode(
     user_id: int = 0,
 ) -> int:
     now = datetime.now().isoformat(timespec="seconds")
-    conn = get_conn()
-    cur = conn.cursor()
+    db = get_db()
 
     known_keys = {
         r["term_key"]
-        for r in cur.execute(
+        for r in db.execute(
             "SELECT term_key FROM known_words WHERE user_id = ?", (user_id,)
         ).fetchall()
     }
 
-    cur.execute(
+    episode_id = db.insert_returning_id(
         """
         INSERT INTO episodes
             (user_id, show_query, show_title, season, episode, episode_title, source_type, source_url, summary_zh, created_at)
@@ -335,7 +493,6 @@ def create_episode(
             now,
         ),
     )
-    episode_id = cur.lastrowid
 
     for idx, item in enumerate(items):
         term = item.get("term", "").strip()
@@ -348,7 +505,7 @@ def create_episode(
             if status == "learning" and item.get("category") != "plot"
             else None
         )
-        cur.execute(
+        db.execute(
             """
             INSERT INTO vocab_items (
                 episode_id, term, term_key, category, phonetic, pronunciation_tip,
@@ -378,47 +535,49 @@ def create_episode(
             ),
         )
 
-    conn.commit()
-    conn.close()
+    db.commit()
+    db.close()
     return episode_id
 
 
 def list_episodes(user_id: int = 0) -> List[Dict[str, Any]]:
-    conn = get_conn()
-    rows = conn.execute(
+    db = get_db()
+    rows = db.execute(
         """
         SELECT
-            e.*,
+            e.id, e.user_id, e.show_query, e.show_title, e.season, e.episode,
+            e.episode_title, e.source_type, e.source_url, e.summary_zh, e.created_at,
             COUNT(v.id) AS total_items,
-            SUM(CASE WHEN v.category = 'phrase' THEN 1 ELSE 0 END) AS phrase_count,
-            SUM(CASE WHEN v.category = 'vocab' THEN 1 ELSE 0 END) AS vocab_count,
-            SUM(CASE WHEN v.status = 'mastered' OR v.status = 'known' THEN 1 ELSE 0 END) AS mastered_count
+            COALESCE(SUM(CASE WHEN v.category = 'phrase' THEN 1 ELSE 0 END), 0) AS phrase_count,
+            COALESCE(SUM(CASE WHEN v.category = 'vocab' THEN 1 ELSE 0 END), 0) AS vocab_count,
+            COALESCE(SUM(CASE WHEN v.status = 'mastered' OR v.status = 'known' THEN 1 ELSE 0 END), 0) AS mastered_count
         FROM episodes e
         LEFT JOIN vocab_items v ON v.episode_id = e.id
         WHERE e.user_id = ?
-        GROUP BY e.id
+        GROUP BY e.id, e.user_id, e.show_query, e.show_title, e.season, e.episode,
+                 e.episode_title, e.source_type, e.source_url, e.summary_zh, e.created_at
         ORDER BY e.id DESC
         """,
         (user_id,),
     ).fetchall()
-    conn.close()
+    db.close()
     return [dict(r) for r in rows]
 
 
 def get_episode_detail(episode_id: int, user_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
-    conn = get_conn()
+    db = get_db()
     if user_id is not None:
-        ep = conn.execute(
+        ep = db.execute(
             "SELECT * FROM episodes WHERE id = ? AND user_id = ?", (episode_id, user_id)
         ).fetchone()
     else:
-        ep = conn.execute("SELECT * FROM episodes WHERE id = ?", (episode_id,)).fetchone()
+        ep = db.execute("SELECT * FROM episodes WHERE id = ?", (episode_id,)).fetchone()
     if not ep:
-        conn.close()
+        db.close()
         return None
 
     owner_id = ep["user_id"]
-    items = conn.execute(
+    items = db.execute(
         """
         SELECT * FROM vocab_items
         WHERE episode_id = ?
@@ -433,7 +592,7 @@ def get_episode_detail(episode_id: int, user_id: Optional[int] = None) -> Option
     item_list = []
     for row in items:
         d = dict(row)
-        prev = conn.execute(
+        prev = db.execute(
             """
             SELECT e.show_title, e.season, e.episode
             FROM vocab_items v
@@ -450,28 +609,32 @@ def get_episode_detail(episode_id: int, user_id: Optional[int] = None) -> Option
             d["seen_before"] = None
         item_list.append(d)
 
-    conn.close()
+    script_cnt = db.execute(
+        "SELECT COUNT(*) AS cnt FROM script_lines WHERE episode_id = ?", (episode_id,)
+    ).fetchone()["cnt"]
+    db.close()
+
     result = dict(ep)
     result["items"] = item_list
-    result["script_count"] = get_script_line_count(episode_id)
+    result["script_count"] = script_cnt
     return result
 
 
 def delete_episode(episode_id: int, user_id: Optional[int] = None) -> None:
-    conn = get_conn()
+    db = get_db()
     if user_id is not None:
-        conn.execute("DELETE FROM episodes WHERE id = ? AND user_id = ?", (episode_id, user_id))
+        db.execute("DELETE FROM episodes WHERE id = ? AND user_id = ?", (episode_id, user_id))
     else:
-        conn.execute("DELETE FROM episodes WHERE id = ?", (episode_id,))
-    conn.commit()
-    conn.close()
+        db.execute("DELETE FROM episodes WHERE id = ?", (episode_id,))
+    db.commit()
+    db.close()
 
 
 def save_episode_script(episode_id: int, lines: List[Dict[str, Any]], source_url: str = "") -> int:
-    conn = get_conn()
-    conn.execute("DELETE FROM script_lines WHERE episode_id = ?", (episode_id,))
+    db = get_db()
+    db.execute("DELETE FROM script_lines WHERE episode_id = ?", (episode_id,))
     for idx, ln in enumerate(lines, start=1):
-        conn.execute(
+        db.execute(
             """
             INSERT INTO script_lines (episode_id, line_no, speaker, text_en, text_zh, is_stage)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -486,18 +649,18 @@ def save_episode_script(episode_id: int, lines: List[Dict[str, Any]], source_url
             ),
         )
     if source_url:
-        conn.execute(
+        db.execute(
             "UPDATE episodes SET source_url = ? WHERE id = ?",
             (source_url, episode_id),
         )
-    conn.commit()
-    conn.close()
+    db.commit()
+    db.close()
     return len(lines)
 
 
 def get_episode_script(episode_id: int) -> List[Dict[str, Any]]:
-    conn = get_conn()
-    rows = conn.execute(
+    db = get_db()
+    rows = db.execute(
         """
         SELECT id, episode_id, line_no, speaker, text_en, text_zh, is_stage
         FROM script_lines
@@ -506,18 +669,15 @@ def get_episode_script(episode_id: int) -> List[Dict[str, Any]]:
         """,
         (episode_id,),
     ).fetchall()
-    conn.close()
+    db.close()
     return [dict(r) for r in rows]
 
 
 def update_script_line_translation(line_id: int, text_zh: str) -> None:
-    conn = get_conn()
-    conn.execute(
-        "UPDATE script_lines SET text_zh = ? WHERE id = ?",
-        (text_zh, line_id),
-    )
-    conn.commit()
-    conn.close()
+    db = get_db()
+    db.execute("UPDATE script_lines SET text_zh = ? WHERE id = ?", (text_zh, line_id))
+    db.commit()
+    db.close()
 
 
 def add_single_vocab_item(episode_id: int, item: Dict[str, Any], user_id: int = 0) -> Dict[str, Any]:
@@ -530,40 +690,40 @@ def add_single_vocab_item(episode_id: int, item: Dict[str, Any], user_id: int = 
     now_iso = now.isoformat(timespec="seconds")
     next_review = (now + timedelta(days=1)).isoformat(timespec="seconds")
 
-    conn = get_conn()
-    existing = conn.execute(
+    db = get_db()
+    existing = db.execute(
         "SELECT * FROM vocab_items WHERE episode_id = ? AND term_key = ?",
         (episode_id, tkey),
     ).fetchone()
 
     if existing:
         if existing["status"] == "known":
-            conn.execute(
+            db.execute(
                 "UPDATE vocab_items SET status = 'learning', next_review_at = ? WHERE id = ?",
                 (next_review, existing["id"]),
             )
-            conn.execute(
+            db.execute(
                 "DELETE FROM known_words WHERE user_id = ? AND term_key = ?",
                 (user_id, tkey),
             )
-            conn.commit()
-        updated = conn.execute(
+            db.commit()
+        updated = db.execute(
             "SELECT * FROM vocab_items WHERE id = ?", (existing["id"],)
         ).fetchone()
-        conn.close()
+        db.close()
         return dict(updated)
 
-    conn.execute(
+    db.execute(
         "DELETE FROM known_words WHERE user_id = ? AND term_key = ?",
         (user_id, tkey),
     )
 
-    max_rank = conn.execute(
-        "SELECT COALESCE(MAX(frequency_rank), 0) FROM vocab_items WHERE episode_id = ?",
+    max_rank = db.execute(
+        "SELECT COALESCE(MAX(frequency_rank), 0) AS max_rank FROM vocab_items WHERE episode_id = ?",
         (episode_id,),
-    ).fetchone()[0]
+    ).fetchone()["max_rank"]
 
-    cur = conn.execute(
+    new_id = db.insert_returning_id(
         """
         INSERT INTO vocab_items (
             episode_id, term, term_key, category, phonetic, pronunciation_tip,
@@ -591,25 +751,24 @@ def add_single_vocab_item(episode_id: int, item: Dict[str, Any], user_id: int = 
             now_iso,
         ),
     )
-    new_id = cur.lastrowid
-    conn.commit()
-    row = conn.execute("SELECT * FROM vocab_items WHERE id = ?", (new_id,)).fetchone()
-    conn.close()
+    db.commit()
+    row = db.execute("SELECT * FROM vocab_items WHERE id = ?", (new_id,)).fetchone()
+    db.close()
     return dict(row)
 
 
 def get_script_line_count(episode_id: int) -> int:
-    conn = get_conn()
-    cnt = conn.execute(
-        "SELECT COUNT(*) FROM script_lines WHERE episode_id = ?", (episode_id,)
-    ).fetchone()[0]
-    conn.close()
+    db = get_db()
+    cnt = db.execute(
+        "SELECT COUNT(*) AS cnt FROM script_lines WHERE episode_id = ?", (episode_id,)
+    ).fetchone()["cnt"]
+    db.close()
     return cnt
 
 
 def update_item_status(item_id: int, status: str, user_id: int = 0) -> Optional[Dict[str, Any]]:
-    conn = get_conn()
-    row = conn.execute(
+    db = get_db()
+    row = db.execute(
         """
         SELECT v.* FROM vocab_items v
         JOIN episodes e ON e.id = v.episode_id
@@ -618,16 +777,13 @@ def update_item_status(item_id: int, status: str, user_id: int = 0) -> Optional[
         (item_id, user_id),
     ).fetchone()
     if not row:
-        conn.close()
+        db.close()
         return None
 
     now = datetime.now()
     if status == "known":
-        conn.execute(
-            "INSERT OR IGNORE INTO known_words (user_id, term_key, display_term, added_at) VALUES (?, ?, ?, ?)",
-            (user_id, row["term_key"], row["term"], now.isoformat(timespec="seconds")),
-        )
-        conn.execute(
+        _insert_known_ignore(db, user_id, row["term_key"], row["term"], now.isoformat(timespec="seconds"))
+        db.execute(
             """
             UPDATE vocab_items SET status = 'known', next_review_at = NULL
             WHERE term_key = ? AND episode_id IN (SELECT id FROM episodes WHERE user_id = ?)
@@ -636,32 +792,32 @@ def update_item_status(item_id: int, status: str, user_id: int = 0) -> Optional[
         )
     elif status == "mastered":
         next_review = (now + timedelta(days=7)).isoformat(timespec="seconds")
-        conn.execute(
+        db.execute(
             "UPDATE vocab_items SET status = 'mastered', interval_days = 7, next_review_at = ? WHERE id = ?",
             (next_review, item_id),
         )
     elif status == "starred":
         next_review = now.isoformat(timespec="seconds")
-        conn.execute(
+        db.execute(
             "UPDATE vocab_items SET status = 'starred', next_review_at = ? WHERE id = ?",
             (next_review, item_id),
         )
     else:
         next_review = (now + timedelta(days=1)).isoformat(timespec="seconds")
-        conn.execute(
+        db.execute(
             "UPDATE vocab_items SET status = 'learning', next_review_at = ? WHERE id = ?",
             (next_review, item_id),
         )
 
-    conn.commit()
-    updated = conn.execute("SELECT * FROM vocab_items WHERE id = ?", (item_id,)).fetchone()
-    conn.close()
+    db.commit()
+    updated = db.execute("SELECT * FROM vocab_items WHERE id = ?", (item_id,)).fetchone()
+    db.close()
     return dict(updated) if updated else None
 
 
 def review_item(item_id: int, rating: str, user_id: int = 0) -> Optional[Dict[str, Any]]:
-    conn = get_conn()
-    row = conn.execute(
+    db = get_db()
+    row = db.execute(
         """
         SELECT v.* FROM vocab_items v
         JOIN episodes e ON e.id = v.episode_id
@@ -670,7 +826,7 @@ def review_item(item_id: int, rating: str, user_id: int = 0) -> Optional[Dict[st
         (item_id, user_id),
     ).fetchone()
     if not row:
-        conn.close()
+        db.close()
         return None
 
     interval = row["interval_days"]
@@ -703,7 +859,7 @@ def review_item(item_id: int, rating: str, user_id: int = 0) -> Optional[Dict[st
         next_dt = now + timedelta(days=interval)
         new_status = "mastered"
 
-    conn.execute(
+    db.execute(
         """
         UPDATE vocab_items
         SET status = ?, interval_days = ?, ease_factor = ?, review_count = ?, next_review_at = ?
@@ -718,16 +874,16 @@ def review_item(item_id: int, rating: str, user_id: int = 0) -> Optional[Dict[st
             item_id,
         ),
     )
-    conn.commit()
-    updated = conn.execute("SELECT * FROM vocab_items WHERE id = ?", (item_id,)).fetchone()
-    conn.close()
+    db.commit()
+    updated = db.execute("SELECT * FROM vocab_items WHERE id = ?", (item_id,)).fetchone()
+    db.close()
     return dict(updated) if updated else None
 
 
 def get_due_reviews(user_id: int = 0, limit: int = 30) -> List[Dict[str, Any]]:
-    conn = get_conn()
+    db = get_db()
     now_iso = datetime.now().isoformat(timespec="seconds")
-    rows = conn.execute(
+    rows = db.execute(
         """
         SELECT v.*, e.show_title, e.season, e.episode
         FROM vocab_items v
@@ -743,34 +899,34 @@ def get_due_reviews(user_id: int = 0, limit: int = 30) -> List[Dict[str, Any]]:
         """,
         (user_id, now_iso, limit),
     ).fetchall()
-    conn.close()
+    db.close()
     return [dict(r) for r in rows]
 
 
 def get_stats(user_id: int = 0) -> Dict[str, Any]:
-    conn = get_conn()
+    db = get_db()
     now_iso = datetime.now().isoformat(timespec="seconds")
-    episodes_count = conn.execute(
-        "SELECT COUNT(*) FROM episodes WHERE user_id = ?", (user_id,)
-    ).fetchone()[0]
-    total_vocab = conn.execute(
-        "SELECT COUNT(*) FROM vocab_items v JOIN episodes e ON e.id = v.episode_id WHERE e.user_id = ?",
+    episodes_count = db.execute(
+        "SELECT COUNT(*) AS cnt FROM episodes WHERE user_id = ?", (user_id,)
+    ).fetchone()["cnt"]
+    total_vocab = db.execute(
+        "SELECT COUNT(*) AS cnt FROM vocab_items v JOIN episodes e ON e.id = v.episode_id WHERE e.user_id = ?",
         (user_id,),
-    ).fetchone()[0]
-    phrases_count = conn.execute(
-        "SELECT COUNT(*) FROM vocab_items v JOIN episodes e ON e.id = v.episode_id WHERE e.user_id = ? AND v.category = 'phrase'",
+    ).fetchone()["cnt"]
+    phrases_count = db.execute(
+        "SELECT COUNT(*) AS cnt FROM vocab_items v JOIN episodes e ON e.id = v.episode_id WHERE e.user_id = ? AND v.category = 'phrase'",
         (user_id,),
-    ).fetchone()[0]
-    mastered_count = conn.execute(
-        "SELECT COUNT(*) FROM vocab_items v JOIN episodes e ON e.id = v.episode_id WHERE e.user_id = ? AND v.status IN ('mastered', 'known')",
+    ).fetchone()["cnt"]
+    mastered_count = db.execute(
+        "SELECT COUNT(*) AS cnt FROM vocab_items v JOIN episodes e ON e.id = v.episode_id WHERE e.user_id = ? AND v.status IN ('mastered', 'known')",
         (user_id,),
-    ).fetchone()[0]
-    known_vault_count = conn.execute(
-        "SELECT COUNT(*) FROM known_words WHERE user_id = ?", (user_id,)
-    ).fetchone()[0]
-    due_count = conn.execute(
+    ).fetchone()["cnt"]
+    known_vault_count = db.execute(
+        "SELECT COUNT(*) AS cnt FROM known_words WHERE user_id = ?", (user_id,)
+    ).fetchone()["cnt"]
+    due_count = db.execute(
         """
-        SELECT COUNT(*) FROM vocab_items v
+        SELECT COUNT(*) AS cnt FROM vocab_items v
         JOIN episodes e ON e.id = v.episode_id
         WHERE e.user_id = ?
           AND v.status IN ('learning', 'starred', 'mastered')
@@ -778,8 +934,8 @@ def get_stats(user_id: int = 0) -> Dict[str, Any]:
           AND (v.next_review_at IS NULL OR v.next_review_at <= ?)
         """,
         (user_id, now_iso),
-    ).fetchone()[0]
-    conn.close()
+    ).fetchone()["cnt"]
+    db.close()
     return {
         "episodes_count": episodes_count,
         "total_vocab": total_vocab,
@@ -791,11 +947,11 @@ def get_stats(user_id: int = 0) -> Dict[str, Any]:
 
 
 def seed_demo_episode_if_empty(user_id: int = 0) -> None:
-    conn = get_conn()
-    count = conn.execute(
-        "SELECT COUNT(*) FROM episodes WHERE user_id = ?", (user_id,)
-    ).fetchone()[0]
-    conn.close()
+    db = get_db()
+    count = db.execute(
+        "SELECT COUNT(*) AS cnt FROM episodes WHERE user_id = ?", (user_id,)
+    ).fetchone()["cnt"]
+    db.close()
     if count > 0:
         return
 

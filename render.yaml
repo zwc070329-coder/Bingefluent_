@@ -8,10 +8,11 @@ services:
         value: "1"
       - key: BINGEFLUENT_SECRET_KEY
         generateValue: true
-      # Optional: fill your shared DeepSeek key in Render Dashboard if you want friends to use without entering their own key
+      # Paste your free Neon.tech / Supabase / Render PostgreSQL connection string here for permanent cloud storage:
+      - key: DATABASE_URL
+        sync: false
       - key: DEFAULT_DEEPSEEK_API_KEY
         sync: false
-      # Optional social OAuth credentials (fill once approved by each platform)
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET
