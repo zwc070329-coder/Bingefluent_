@@ -87,10 +87,15 @@ def _call_openai_compat(
         raise ValueError("尚未配置 API Key，请先在「设置」中填写你的 API Key。")
 
     url = f"{base_url.rstrip('/')}/chat/completions"
+    is_github_models = "models.github.ai" in base_url
     headers = {
         "Authorization": f"Bearer {api_key.strip()}",
         "Content-Type": "application/json",
     }
+    if is_github_models:
+        headers["Accept"] = "application/vnd.github+json"
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
+
     payload = {
         "model": model,
         "messages": [
@@ -98,7 +103,7 @@ def _call_openai_compat(
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.45,
-        "max_tokens": 6000,
+        "max_tokens": 3800 if is_github_models else 6000,
     }
     if model == "deepseek-reasoner":
         payload.pop("temperature", None)
@@ -312,7 +317,8 @@ def generate_episode_analysis(
 
     if manual_transcript:
         source_type = "manual"
-        clipped = manual_transcript[:42000]
+        max_chars = 15000 if "models.github.ai" in _get_base_url(settings) else 42000
+        clipped = manual_transcript[:max_chars]
         user_prompt = f"""Analyze the following verbatim English subtitle/transcript for:
 Show: {show_title}
 Season {season}, Episode {episode} ({ep_code}){f' - "{episode_title}"' if episode_title else ''}
