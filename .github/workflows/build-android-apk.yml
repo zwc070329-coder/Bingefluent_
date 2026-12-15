@@ -31,8 +31,13 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME}"
+          if [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Copy app icon and inject optional cloud URL
         shell: bash
@@ -51,9 +56,11 @@ jobs:
           npx cap sync android
 
       - name: Apply custom BingeFluent launcher icons
+        shell: bash
         run: |
-          python3 -m pip install pillow
-          python3 - << 'EOF'
+          python3 -m venv /tmp/iconvenv
+          /tmp/iconvenv/bin/pip install --quiet pillow
+          /tmp/iconvenv/bin/python - << 'EOF'
           from PIL import Image
           from pathlib import Path
 
@@ -73,13 +80,14 @@ jobs:
               resized.save(d / "ic_launcher.png")
               resized.save(d / "ic_launcher_round.png")
               resized.save(d / "ic_launcher_foreground.png")
+          print("Applied all Android mipmap icons successfully.")
           EOF
 
       - name: Build Android APK
         working-directory: mobile-app/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../../BingeFluent-Android.apk
 
       - name: Upload BingeFluent-Android.apk artifact
