@@ -4,14 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       cloud_url:
-        description: "你的云端服务器地址（例如 https://bingefluent.onrender.com；留空则 App 内首次打开时手动输入）"
+        description: "云端服务器地址（已默认填入你的 Render 永久云端地址，直接点运行即可）"
         required: false
-        default: ""
+        default: "https://bingefluent.onrender.com"
   push:
     branches: ["main", "master"]
     paths:
       - "mobile-app/**"
       - ".github/workflows/build-android-apk.yml"
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -39,15 +42,16 @@ jobs:
             yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Copy app icon and inject optional cloud URL
+      - name: Copy app icon and configure default cloud URL
         shell: bash
         run: |
           cp frontend/icons/icon-512.png mobile-app/www/icon.png
           CLOUD_URL="${{ github.event.inputs.cloud_url }}"
-          if [ -n "$CLOUD_URL" ]; then
-            CLEAN_URL="${CLOUD_URL%/}"
-            sed -i "s|__BINGEFLUENT_CLOUD_URL__|$CLEAN_URL|g" mobile-app/www/index.html
-            python3 - << EOF
+          if [ -z "$CLOUD_URL" ]; then
+            CLOUD_URL="https://bingefluent.onrender.com"
+          fi
+          CLEAN_URL="${CLOUD_URL%/}"
+          python3 - << EOF
           import json
           from pathlib import Path
           p = Path("mobile-app/capacitor.config.json")
@@ -57,7 +61,6 @@ jobs:
           p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
           print("Configured Capacitor server.url =", cfg["server"]["url"])
           EOF
-          fi
 
       - name: Install Capacitor and add Android platform
         working-directory: mobile-app
@@ -107,3 +110,16 @@ jobs:
           name: BingeFluent-Android-APK
           path: BingeFluent-Android.apk
           retention-days: 30
+
+      - name: Publish direct download to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="latest-android"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" BingeFluent-Android.apk --clobber
+          else
+            gh release create "$TAG" BingeFluent-Android.apk \
+              --title "刷剧英语 BingeFluent · 安卓最新安装包" \
+              --notes "直接点击下方 **BingeFluent-Android.apk** 即可下载安装到安卓手机！已内置永久云端服务器，免填网址，注册/登录即可与电脑端实时同步。"
+          fi

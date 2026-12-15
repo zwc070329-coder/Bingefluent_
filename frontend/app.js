@@ -56,8 +56,19 @@ function toast(msg, type = "info") {
   setTimeout(() => el.remove(), 3400);
 }
 
+const DEFAULT_CLOUD_SERVER = "https://bingefluent.onrender.com";
+
 function getApiBase() {
-  return (localStorage.getItem("bf_server_url") || "").trim().replace(/\/+$/, "");
+  const saved = localStorage.getItem("bf_server_url");
+  // If user explicitly chose local mode ("LOCAL"), talk to same-origin localhost
+  if (saved === "LOCAL") return "";
+  if (saved && saved.trim()) return saved.trim().replace(/\/+$/, "");
+  // If already running on the cloud domain, use same-origin
+  if (location.hostname && !["127.0.0.1", "localhost"].includes(location.hostname)) {
+    return "";
+  }
+  // On local PC desktop app, default straight to the permanent cloud server so PC & phone sync with zero setup!
+  return DEFAULT_CLOUD_SERVER;
 }
 
 function getAuthToken() {
@@ -1999,8 +2010,8 @@ function bindGlobalEvents() {
   $("btnApplyCloudUrl")?.addEventListener("click", () => {
     const val = ($("settingCloudUrl")?.value || "").trim().replace(/\/+$/, "");
     if (val) localStorage.setItem("bf_server_url", val);
-    else localStorage.removeItem("bf_server_url");
-    toast(val ? `已切换至云端服务器：${val}` : "已切回本地服务", "success");
+    else localStorage.setItem("bf_server_url", "LOCAL");
+    toast(val ? `已切换至云端服务器：${val}` : "已切回本地离线模式", "success");
     setTimeout(() => window.location.reload(), 500);
   });
 

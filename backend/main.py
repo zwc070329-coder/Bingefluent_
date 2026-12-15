@@ -823,11 +823,13 @@ def api_delete_known_word(
 
 @app.get("/api/tts")
 async def api_tts(
+    request: Request,
     text: str = Query(..., min_length=1, max_length=500),
     slow: bool = Query(False),
     voice: Optional[str] = Query(None),
-    user_id: int = Depends(get_current_user_id),
 ) -> FileResponse:
+    user = get_optional_user(request)
+    user_id = int(user["id"]) if user else 0
     settings = get_effective_settings(user_id)
     chosen_voice = voice or settings.tts_voice or "en-US-AriaNeural"
     try:

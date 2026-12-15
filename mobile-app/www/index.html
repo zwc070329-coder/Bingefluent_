@@ -65,20 +65,20 @@
     <div class="hint" id="statusMsg"></div>
   </div>
   <script>
-    const DEFAULT_CLOUD_URL = "__BINGEFLUENT_CLOUD_URL__";
+    const DEFAULT_CLOUD_URL = "https://bingefluent.onrender.com";
     const saved = localStorage.getItem("bf_mobile_entry_url") || "";
     const input = document.getElementById("serverUrl");
     const msg = document.getElementById("statusMsg");
 
     function launch(url) {
       const clean = (url || "").trim().replace(/\/+$/, "");
-      if (!clean || clean.includes("__BINGEFLUENT_")) return;
+      if (!clean) return;
       localStorage.setItem("bf_mobile_entry_url", clean);
       msg.textContent = "正在连接 " + clean + " ...";
       window.location.href = clean;
     }
 
-    if (DEFAULT_CLOUD_URL && !DEFAULT_CLOUD_URL.includes("__BINGEFLUENT_")) {
+    if (DEFAULT_CLOUD_URL) {
       launch(DEFAULT_CLOUD_URL);
     } else if (saved) {
       input.value = saved;
