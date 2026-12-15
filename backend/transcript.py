@@ -87,6 +87,68 @@ COMMON_SHOW_MAP = {
     "超感神探": "The Mentalist",
 }
 
+COMMON_MOVIE_MAP = {
+    "盗梦空间": "Inception",
+    "星际穿越": "Interstellar",
+    "阿甘正传": "Forrest Gump",
+    "肖申克的救赎": "The Shawshank Redemption",
+    "疯狂动物城": "Zootopia",
+    "绿皮书": "Green Book",
+    "楚门的世界": "The Truman Show",
+    "泰坦尼克号": "Titanic",
+    "当幸福来敲门": "The Pursuit of Happyness",
+    "穿普拉达的女王": "The Devil Wears Prada",
+    "实习生": "The Intern",
+    "爱乐之城": "La La Land",
+    "奥本海默": "Oppenheimer",
+    "芭比": "Barbie",
+    "沙丘": "Dune",
+    "寻梦环游记": "Coco",
+    "冰雪奇缘": "Frozen",
+    "头脑特工队": "Inside Out",
+    "玩具总动员": "Toy Story",
+    "怦然心动": "Flipped",
+    "傲慢与偏见": "Pride and Prejudice",
+    "罗马假日": "Roman Holiday",
+    "教父": "The Godfather",
+    "黑暗骑士": "The Dark Knight",
+    "蝙蝠侠：黑暗骑士": "The Dark Knight",
+    "低俗小说": "Pulp Fiction",
+    "搏击俱乐部": "Fight Club",
+    "黑客帝国": "The Matrix",
+    "社交网络": "The Social Network",
+    "华尔街之狼": "The Wolf of Wall Street",
+    "利刃出鞘": "Knives Out",
+    "瞬息全宇宙": "Everything Everywhere All at Once",
+    "复仇者联盟": "The Avengers",
+    "钢铁侠": "Iron Man",
+    "蜘蛛侠": "Spider-Man",
+    "哈利波特": "Harry Potter and the Sorcerer's Stone",
+    "指环王": "The Lord of the Rings: The Fellowship of the Ring",
+    "阿凡达": "Avatar",
+    "心灵捕手": "Good Will Hunting",
+    "死亡诗社": "Dead Poets Society",
+    "闻香识女人": "Scent of a Woman",
+    "猫鼠游戏": "Catch Me If You Can",
+    "控方证人": "Witness for the Prosecution",
+    "十二怒汉": "12 Angry Men",
+    "飞屋环游记": "Up",
+    "机器人总动员": "WALL-E",
+    "超能陆战队": "Big Hero 6",
+    "功夫熊猫": "Kung Fu Panda",
+    "驯龙高手": "How to Train Your Dragon",
+    "布达佩斯大饭店": "The Grand Budapest Hotel",
+    "寄生虫": "Parasite",
+    "小丑": "Joker",
+    "海边的曼彻斯特": "Manchester by the Sea",
+    "波西米亚狂想曲": "Bohemian Rhapsody",
+    "爆裂鼓手": "Whiplash",
+    "敦刻尔克": "Dunkirk",
+    "火星救援": "The Martian",
+    "降临": "Arrival",
+    "银翼杀手2049": "Blade Runner 2049",
+}
+
 
 def clean_subtitle_text(raw_text: str) -> str:
     """Strip timestamps, sequence numbers, ASS formatting tags, and HTML tags from SRT/VTT/ASS."""
@@ -162,13 +224,22 @@ def lookup_tvmaze_metadata(
         return english_title, "", ""
 
 
-def quick_translate_show_name(query: str) -> Optional[str]:
+def quick_translate_show_name(query: str, media_type: str = "tv") -> Optional[str]:
     q = query.strip()
+    cleaned = re.sub(r"[《》「」\"'·\s]+", "", q)
+    if media_type == "movie":
+        if q in COMMON_MOVIE_MAP:
+            return COMMON_MOVIE_MAP[q]
+        if cleaned in COMMON_MOVIE_MAP:
+            return COMMON_MOVIE_MAP[cleaned]
     if q in COMMON_SHOW_MAP:
         return COMMON_SHOW_MAP[q]
-    cleaned = re.sub(r"[《》「」\"'·\s]+", "", q)
     if cleaned in COMMON_SHOW_MAP:
         return COMMON_SHOW_MAP[cleaned]
+    if q in COMMON_MOVIE_MAP:
+        return COMMON_MOVIE_MAP[q]
+    if cleaned in COMMON_MOVIE_MAP:
+        return COMMON_MOVIE_MAP[cleaned]
     return None
 
 

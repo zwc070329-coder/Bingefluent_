@@ -42,7 +42,7 @@
       </div>
 
       <button class="btn-primary-cta" id="btnOpenGenerate">
-        <span>✨</span> 解析新剧集
+        <span>✨</span> 解析新剧集 / 电影
       </button>
 
       <nav class="nav-menu">
@@ -139,25 +139,29 @@
         </div>
       </section>
 
-      <!-- VIEW 2: GENERATE NEW EPISODE -->
+      <!-- VIEW 2: GENERATE NEW EPISODE / MOVIE -->
       <section class="view" id="view-generate">
         <div class="centered-page">
           <div class="page-hero">
-            <div class="hero-pill">刷剧英语 BingeFluent · 零下载影片</div>
-            <h1>输入剧名和集数，AI 自动生成生词清单与剧本</h1>
-            <p>系统会自动拉取整集台词，结合你的<strong>词汇量测评画像</strong>过滤已知基础词，精准提炼<strong>动词短语、口语习语</strong>与<strong>连读听力提示</strong>。</p>
+            <div class="hero-pill">刷剧英语 BingeFluent · 支持美剧 / 英剧 / 英语电影</div>
+            <h1>输入电视剧或电影名称，AI 自动生成生词清单</h1>
+            <p>系统结合你的<strong>词汇量测评画像</strong>过滤已知基础词，精准提炼<strong>动词短语、口语习语</strong>与<strong>连读听力提示</strong>。</p>
           </div>
 
           <div class="card-surface generate-card">
             <div id="generateKeyAlert" class="inline-alert hidden">
-              <span>⚠️ 你还没有填写 AI API Key，请先</span>
-              <button class="link-btn" id="btnJumpSettingsFromGen">前往设置填写 Key</button>
-              <span>（支持 DeepSeek / 智谱 / 通义千问 / Gemini）。</span>
+              <span>⚠️ 当前未连接 AI 服务，请先</span>
+              <button class="link-btn" id="btnJumpSettingsFromGen">前往设置检查 API 配置</button>
+            </div>
+
+            <div class="auth-tabs" style="max-width:340px;margin-bottom:18px;">
+              <button class="ep-tab-btn active" id="tabMediaTv" type="button">📺 电视剧 (TV)</button>
+              <button class="ep-tab-btn" id="tabMediaMovie" type="button">🎬 电影 (Movie)</button>
             </div>
 
             <div class="form-row">
               <div class="form-group flex-2">
-                <label for="inputShowName">电视剧名称（中文或英文均可）</label>
+                <label for="inputShowName" id="labelMediaName">电视剧名称（中文或英文均可）</label>
                 <input
                   type="text"
                   id="inputShowName"
@@ -165,24 +169,38 @@
                   autocomplete="off"
                 />
               </div>
-              <div class="form-group flex-1">
+              <div class="form-group flex-1" id="groupSeason">
                 <label for="inputSeason">第几季 (Season)</label>
                 <input type="number" id="inputSeason" value="1" min="1" max="50" />
               </div>
-              <div class="form-group flex-1">
+              <div class="form-group flex-1" id="groupEpisode">
                 <label for="inputEpisode">第几集 (Episode)</label>
                 <input type="number" id="inputEpisode" value="1" min="1" max="200" />
               </div>
+              <div class="form-group flex-1 hidden" id="groupMovieYear">
+                <label for="inputMovieYear">上映年份（可选）</label>
+                <input type="number" id="inputMovieYear" placeholder="例如 2010" min="1920" max="2030" />
+              </div>
             </div>
 
-            <div class="quick-chips">
-              <span class="chips-label">热门推荐：</span>
+            <div class="quick-chips" id="quickChipsTv">
+              <span class="chips-label">热门美剧：</span>
               <button class="chip" data-show="南方公园">南方公园 South Park</button>
               <button class="chip" data-show="摩登家庭">摩登家庭 Modern Family</button>
               <button class="chip" data-show="老友记">老友记 Friends</button>
               <button class="chip" data-show="小谢尔顿">小谢尔顿 Young Sheldon</button>
               <button class="chip" data-show="神烦警探">神烦警探 Brooklyn 99</button>
               <button class="chip" data-show="绝命毒师">绝命毒师 Breaking Bad</button>
+            </div>
+
+            <div class="quick-chips hidden" id="quickChipsMovie">
+              <span class="chips-label">热门英语电影：</span>
+              <button class="chip" data-show="盗梦空间">盗梦空间 Inception</button>
+              <button class="chip" data-show="疯狂动物城">疯狂动物城 Zootopia</button>
+              <button class="chip" data-show="阿甘正传">阿甘正传 Forrest Gump</button>
+              <button class="chip" data-show="绿皮书">绿皮书 Green Book</button>
+              <button class="chip" data-show="星际穿越">星际穿越 Interstellar</button>
+              <button class="chip" data-show="穿普拉达的女王">穿普拉达的女王</button>
             </div>
 
             <details class="fallback-details">
@@ -193,27 +211,27 @@
                     📂 选择字幕文件 (.srt / .ass / .vtt / .txt)
                     <input type="file" id="inputSubFile" accept=".srt,.ass,.ssa,.vtt,.txt" hidden />
                   </label>
-                  <span class="file-name-hint" id="subFileHint">留空则自动联网检索该集台词</span>
+                  <span class="file-name-hint" id="subFileHint">留空则自动解析影片/剧集核心短语与台词</span>
                 </div>
                 <textarea
                   id="inputManualTranscript"
                   rows="5"
-                  placeholder="如果不想联网查找，可以直接把英文字幕内容粘贴到这里..."
+                  placeholder="如果手头有英文字幕，可以直接粘贴到这里进行逐字精准提炼..."
                 ></textarea>
               </div>
             </details>
 
             <div class="generate-actions">
               <button class="btn-primary-lg" id="btnStartGenerate">
-                ✨ 开始解析并生成本集生词表
+                ✨ 开始解析并生成生词表
               </button>
             </div>
 
             <div class="progress-panel hidden" id="generateProgress">
               <div class="spinner"></div>
               <div>
-                <div class="progress-title" id="progressTitle">正在解析剧集台词...</div>
-                <div class="progress-sub" id="progressSub">自动匹配剧名与本集剧本 → AI 按你的词汇画像提炼高频短语、生词与连读提示（通常需 15–30 秒）</div>
+                <div class="progress-title" id="progressTitle">正在解析台词与生词...</div>
+                <div class="progress-sub" id="progressSub">自动识别片名 → 按你的词汇画像过滤低级词 → 提炼地道口语短语与连读提示（通常需 15–30 秒）</div>
               </div>
             </div>
           </div>

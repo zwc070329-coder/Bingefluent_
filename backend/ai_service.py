@@ -192,7 +192,7 @@ def test_connection(
 
 
 def resolve_show_title(
-    query: str, season: int, episode: int, settings: UserSettings
+    query: str, season: int, episode: int, settings: UserSettings, media_type: str = "tv"
 ) -> Tuple[str, str]:
     if settings.provider == "gemini":
         from backend.gemini_service import resolve_show_with_gemini
@@ -200,16 +200,18 @@ def resolve_show_title(
         return resolve_show_with_gemini(query, season, episode, settings)
 
     try:
+        kind_prompt = (
+            f"Identify the official English MOVIE title for '{query}'"
+            + (f" (released around {episode})" if episode and episode > 1900 else "")
+            if media_type == "movie"
+            else f"Identify the official English TV series title for '{query}' (Season {season}, Episode {episode})"
+        )
         raw = _call_openai_compat(
             api_key=settings.api_key,
             base_url=_get_base_url(settings),
             model=settings.model,
             system_prompt="Return valid JSON only with keys english_title and episode_title.",
-            user_prompt=(
-                f"Identify the official English TV series title for '{query}' "
-                f"(Season {season}, Episode {episode}). "
-                f'Return JSON: {{"english_title": "...", "episode_title": "..."}}'
-            ),
+            user_prompt=f'{kind_prompt}. Return JSON: {{"english_title": "...", "episode_title": "..."}}',
             json_mode=True,
             timeout=25.0,
         )
@@ -305,6 +307,7 @@ def generate_episode_analysis(
     manual_transcript: str,
     known_words: List[str],
     settings: UserSettings,
+    media_type: str = "tv",
 ) -> Tuple[EpisodeAnalysisSchema, str, str]:
     """
     Unified AI analysis entrypoint with programmatic wordfreq hard-filtering
@@ -341,11 +344,13 @@ def generate_episode_analysis(
         return res, src, url
 
     profile_guidance = _build_profile_guidance(settings, known_words)
-    ep_code = f"S{season:02d}E{episode:02d}"
+    is_movie = media_type == "movie"
+    ep_code = (f"Movie ({episode})" if episode and episode > 1900 else "Movie") if is_movie else f"S{season:02d}E{episode:02d}"
+    media_desc = f'Movie: "{show_title}"' + (f" ({episode})" if is_movie and episode and episode > 1900 else "") if is_movie else f'Show: {show_title}\nSeason {season}, Episode {episode} ({ep_code})' + (f' - "{episode_title}"' if episode_title else "")
     system_prompt = (
-        "You are an elite American/British TV English listening coach for advanced-intermediate Chinese learners (5,000-6,000+ words). "
+        "You are an elite American/British TV & Film English listening coach for advanced-intermediate Chinese learners. "
         "You strictly reject elementary/textbook words and trivial literal phrases, curating ONLY genuinely idiomatic spoken expressions, "
-        "slang, phrasal verbs, and B2/C1 vocabulary that actually trip up learners when watching TV shows. Always output strict valid JSON."
+        "slang, phrasal verbs, and B2/C1 vocabulary that actually trip up learners when watching movies or TV shows. Always output strict valid JSON."
     )
 
     if manual_transcript:
@@ -353,8 +358,7 @@ def generate_episode_analysis(
         max_chars = 15000 if "models.github.ai" in _get_base_url(settings) else 42000
         clipped = manual_transcript[:max_chars]
         user_prompt = f"""Analyze the following verbatim English subtitle/transcript for:
-Show: {show_title}
-Season {season}, Episode {episode} ({ep_code}){f' - "{episode_title}"' if episode_title else ''}
+{media_desc}
 
 {profile_guidance}
 
@@ -374,21 +378,21 @@ Rules:
     else:
         source_type = "deepseek_ai" if settings.provider == "deepseek" else "ai_knowledge"
         summary_block = (
-            f"Episode Identification Context (ONLY to confirm which episode this is — DO NOT scrape basic words from this blurb!): {episode_summary}\n"
+            f"Identification Context (ONLY to confirm which title this is — DO NOT scrape basic words from this blurb!): {episode_summary}\n"
             if episode_summary
             else ""
         )
-        user_prompt = f"""Curate a high-value pre-watch English spoken-phrase & B2/C1 vocabulary guide for the TV episode:
-Show: {show_title}
-Season {season}, Episode {episode} ({ep_code}){f' - "{episode_title}"' if episode_title else ''}
+        target_label = f'the English movie "{show_title}"' if is_movie else f'the TV episode "{show_title}" {ep_code}'
+        user_prompt = f"""Curate a high-value pre-watch English spoken-phrase & B2/C1 vocabulary guide for {target_label}:
+{media_desc}
 {summary_block}
 {profile_guidance}
 
 CRITICAL RULES:
-1. Draw from the ACTUAL spoken dialogue, witty banter, sarcasm, slang, phrasal verbs, and character expressions used in "{show_title}" {ep_code} — DO NOT extract simple words from the 1-sentence episode description above!
-2. Every `phrase` MUST be genuinely idiomatic, colloquial, or non-literal (something a 5,500-word learner might miss when hearing it at native speed).
-3. Every `vocab` single word MUST be genuinely B2/C1 level (skip top 4,500 common words completely).
-4. `original_line` should reflect authentic dialogue from this episode/scene.
+1. Draw from the ACTUAL spoken dialogue, iconic lines, banter, slang, phrasal verbs, and character expressions used in {target_label} — DO NOT extract simple words from any short summary blurb!
+2. Every `phrase` MUST be genuinely idiomatic, colloquial, or non-literal (something the learner might miss when hearing it at native speed).
+3. Every `vocab` single word MUST be genuinely B2/C1 level above the learner's vocabulary threshold.
+4. `original_line` should reflect authentic dialogue from this {"movie" if is_movie else "episode"}.
 5. `safe_example` MUST be a different everyday English sentence with ZERO plot spoilers.
 6. `pronunciation_tip` MUST give practical Chinese connected-speech listening tips (linking, flapping, reductions, stress).
 

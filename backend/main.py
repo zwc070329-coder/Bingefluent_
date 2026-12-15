@@ -207,9 +207,10 @@ class LoginRequest(BaseModel):
 
 
 class GenerateEpisodeRequest(BaseModel):
+    media_type: str = Field("tv")  # 'tv' | 'movie'
     show_query: str = Field(..., min_length=1)
-    season: int = Field(1, ge=1, le=99)
-    episode: int = Field(1, ge=1, le=999)
+    season: int = Field(1, ge=0, le=99)
+    episode: int = Field(1, ge=0, le=2100)
     manual_transcript: str = ""
 
 
@@ -282,6 +283,7 @@ class PlacementSubmitRequest(BaseModel):
     known_round1: List[str] = Field(default_factory=list)
     tier: str = "mid"
     answers: Dict[str, int] = Field(default_factory=dict)
+    question_ids: List[str] = Field(default_factory=list)
     apply_now: bool = True
     save_known_words: bool = False
 
@@ -569,6 +571,7 @@ def api_regenerate_episode(
     if not ep:
         raise HTTPException(status_code=404, detail="找不到该剧集记录")
     req = GenerateEpisodeRequest(
+        media_type=ep.get("media_type") or "tv",
         show_query=ep["show_title"] or ep["show_query"],
         season=ep["season"],
         episode=ep["episode"],
@@ -607,28 +610,31 @@ def api_generate_episode(
                 detail=f"今日内置云端 AI 解析已达上限（{daily_limit} 集/天）。明天会自动恢复，或在设置中填入自己的 API Key 即可无限解析！",
             )
 
+    media_type = "movie" if req.media_type == "movie" else "tv"
     show_query = req.show_query.strip()
-    season = req.season
-    episode = req.episode
+    season = 0 if media_type == "movie" else max(1, req.season)
+    episode = req.episode if media_type == "movie" else max(1, req.episode)
     known_words = db.get_known_terms(user_id)
 
-    english_title = quick_translate_show_name(show_query)
+    english_title = quick_translate_show_name(show_query, media_type=media_type)
     ep_title = ""
     if not english_title:
         if is_mostly_ascii(show_query):
             english_title = show_query
         else:
             english_title, ep_title = resolve_show_title(
-                show_query, season, episode, settings
+                show_query, season, episode, settings, media_type=media_type
             )
 
-    canonical_title, tvmaze_ep_title, tvmaze_summary = lookup_tvmaze_metadata(
-        english_title, season, episode
-    )
-    if canonical_title:
-        english_title = canonical_title
-    if tvmaze_ep_title and not ep_title:
-        ep_title = tvmaze_ep_title
+    tvmaze_summary = ""
+    if media_type == "tv":
+        canonical_title, tvmaze_ep_title, tvmaze_summary = lookup_tvmaze_metadata(
+            english_title, season, episode
+        )
+        if canonical_title:
+            english_title = canonical_title
+        if tvmaze_ep_title and not ep_title:
+            ep_title = tvmaze_ep_title
 
     manual_clean = (
         clean_subtitle_text(req.manual_transcript)
@@ -638,7 +644,7 @@ def api_generate_episode(
 
     fetched_script_lines = []
     fetched_script_url = ""
-    if not manual_clean:
+    if not manual_clean and media_type == "tv":
         fetched_script_lines, _, fetched_script_url = fetch_full_episode_script(
             english_title, season, episode, ep_title
         )
@@ -660,6 +666,7 @@ def api_generate_episode(
             manual_transcript=transcript_for_ai,
             known_words=known_words,
             settings=settings,
+            media_type=media_type,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"AI 分析失败：{exc}")
@@ -669,7 +676,7 @@ def api_generate_episode(
         source_url = fetched_script_url
 
     final_show_title = analysis.show_title.strip() or english_title
-    final_ep_title = analysis.episode_title.strip() or ep_title
+    final_ep_title = "" if media_type == "movie" else (analysis.episode_title.strip() or ep_title)
 
     ep_id = db.create_episode(
         show_query=show_query,
@@ -682,6 +689,7 @@ def api_generate_episode(
         summary_zh=analysis.summary_zh,
         items=[item.model_dump() for item in analysis.items],
         user_id=user_id,
+        media_type=media_type,
     )
 
     if fetched_script_lines:
@@ -1012,7 +1020,9 @@ def api_placement_round2(req: PlacementRound2Request) -> Dict[str, Any]:
 def api_placement_submit(
     req: PlacementSubmitRequest, user_id: int = Depends(get_current_user_id)
 ) -> Dict[str, Any]:
-    result = evaluate_placement(req.known_round1, req.tier, req.answers)
+    result = evaluate_placement(
+        req.known_round1, req.tier, req.answers, question_ids=req.question_ids or None
+    )
     if req.apply_now:
         current = get_effective_settings(user_id)
         current.vocab_level = result["recommended_level"]

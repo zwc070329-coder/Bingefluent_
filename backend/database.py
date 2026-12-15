@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS episodes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    media_type TEXT NOT NULL DEFAULT 'tv',
     show_query TEXT NOT NULL,
     show_title TEXT NOT NULL,
     season INTEGER NOT NULL DEFAULT 1,
@@ -163,6 +164,7 @@ POSTGRES_STATEMENTS = [
     CREATE TABLE IF NOT EXISTS episodes (
         id SERIAL PRIMARY KEY,
         user_id INTEGER NOT NULL DEFAULT 0,
+        media_type TEXT NOT NULL DEFAULT 'tv',
         show_query TEXT NOT NULL,
         show_title TEXT NOT NULL,
         season INTEGER NOT NULL DEFAULT 1,
@@ -226,6 +228,7 @@ POSTGRES_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_vocab_status ON vocab_items(status)",
     "CREATE INDEX IF NOT EXISTS idx_known_user ON known_words(user_id)",
     "CREATE INDEX IF NOT EXISTS idx_script_episode ON script_lines(episode_id, line_no)",
+    "ALTER TABLE episodes ADD COLUMN IF NOT EXISTS media_type TEXT NOT NULL DEFAULT 'tv'",
 ]
 
 
@@ -248,6 +251,8 @@ def init_db() -> None:
     ep_cols = _sqlite_table_columns(db.conn, "episodes")
     if "user_id" not in ep_cols:
         db.conn.execute("ALTER TABLE episodes ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0")
+    if "media_type" not in ep_cols:
+        db.conn.execute("ALTER TABLE episodes ADD COLUMN media_type TEXT NOT NULL DEFAULT 'tv'")
 
     kw_cols = _sqlite_table_columns(db.conn, "known_words")
     if "user_id" not in kw_cols:
@@ -463,6 +468,7 @@ def create_episode(
     summary_zh: str,
     items: List[Dict[str, Any]],
     user_id: int = 0,
+    media_type: str = "tv",
 ) -> int:
     now = datetime.now().isoformat(timespec="seconds")
     db = get_db()
@@ -477,11 +483,12 @@ def create_episode(
     episode_id = db.insert_returning_id(
         """
         INSERT INTO episodes
-            (user_id, show_query, show_title, season, episode, episode_title, source_type, source_url, summary_zh, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (user_id, media_type, show_query, show_title, season, episode, episode_title, source_type, source_url, summary_zh, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             user_id,
+            media_type or "tv",
             show_query,
             show_title,
             season,
@@ -545,7 +552,7 @@ def list_episodes(user_id: int = 0) -> List[Dict[str, Any]]:
     rows = db.execute(
         """
         SELECT
-            e.id, e.user_id, e.show_query, e.show_title, e.season, e.episode,
+            e.id, e.user_id, e.media_type, e.show_query, e.show_title, e.season, e.episode,
             e.episode_title, e.source_type, e.source_url, e.summary_zh, e.created_at,
             COUNT(v.id) AS total_items,
             COALESCE(SUM(CASE WHEN v.category = 'phrase' THEN 1 ELSE 0 END), 0) AS phrase_count,
@@ -554,7 +561,7 @@ def list_episodes(user_id: int = 0) -> List[Dict[str, Any]]:
         FROM episodes e
         LEFT JOIN vocab_items v ON v.episode_id = e.id
         WHERE e.user_id = ?
-        GROUP BY e.id, e.user_id, e.show_query, e.show_title, e.season, e.episode,
+        GROUP BY e.id, e.user_id, e.media_type, e.show_query, e.show_title, e.season, e.episode,
                  e.episode_title, e.source_type, e.source_url, e.summary_zh, e.created_at
         ORDER BY e.id DESC
         """,

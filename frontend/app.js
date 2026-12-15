@@ -23,11 +23,14 @@ const state = {
   // Placement test state
   placementStep: "intro", // 'intro' | 'round1' | 'round2' | 'result'
   placementBands: [],
+  placementTotalR1: 30,
   placementKnownR1: new Set(),
   placementTier: "mid",
+  placementQuestionIds: [],
   placementQuestions: [],
   placementAnswers: {},
   placementResult: null,
+  generateMediaType: "tv", // 'tv' | 'movie'
   // Flashcard / Review runner state
   fcDeck: [],
   fcIndex: 0,
@@ -208,7 +211,7 @@ function renderEpisodeList() {
 
   el.innerHTML = state.episodes
     .map((ep) => {
-      const code = `S${String(ep.season).padStart(2, "0")}E${String(ep.episode).padStart(2, "0")}`;
+      const code = formatMediaBadge(ep);
       const active = ep.id === state.activeEpisodeId ? "active" : "";
       const title = ep.episode_title || ep.show_query;
       return `
@@ -615,7 +618,7 @@ function renderEpisodeDetail() {
   const container = $("episodeDetailContent");
   container.classList.remove("hidden");
 
-  const code = `S${String(ep.season).padStart(2, "0")}E${String(ep.episode).padStart(2, "0")}`;
+  const code = formatMediaBadge(ep);
   const allItems = ep.items || [];
   const phraseCount = allItems.filter((i) => i.category === "phrase").length;
   const vocabCount = allItems.filter((i) => i.category === "vocab").length;
@@ -1115,13 +1118,17 @@ function renderVocabCard(item) {
 
 // ---------- Generate Episode ----------
 async function handleGenerateEpisode() {
+  const mediaType = state.generateMediaType || "tv";
   const showQuery = $("inputShowName").value.trim();
-  const season = Number($("inputSeason").value) || 1;
-  const episode = Number($("inputEpisode").value) || 1;
+  const season = mediaType === "movie" ? 0 : Number($("inputSeason").value) || 1;
+  const episode =
+    mediaType === "movie"
+      ? Number($("inputMovieYear")?.value) || 0
+      : Number($("inputEpisode").value) || 1;
   const manualTranscript = $("inputManualTranscript").value.trim();
 
   if (!showQuery) {
-    toast("请先输入电视剧名称（例如：摩登家庭）", "error");
+    toast(mediaType === "movie" ? "请先输入电影名称（例如：盗梦空间）" : "请先输入电视剧名称（例如：摩登家庭）", "error");
     return;
   }
 
@@ -1129,12 +1136,16 @@ async function handleGenerateEpisode() {
   const prog = $("generateProgress");
   btn.disabled = true;
   prog.classList.remove("hidden");
-  $("progressTitle").textContent = `正在解析《${showQuery}》第 ${season} 季第 ${episode} 集...`;
+  $("progressTitle").textContent =
+    mediaType === "movie"
+      ? `正在解析电影《${showQuery}》...`
+      : `正在解析《${showQuery}》第 ${season} 季第 ${episode} 集...`;
 
   try {
     const detail = await api("/api/episodes/generate", {
       method: "POST",
       body: JSON.stringify({
+        media_type: mediaType,
         show_query: showQuery,
         season,
         episode,
@@ -1143,7 +1154,7 @@ async function handleGenerateEpisode() {
     });
     toast(`解析成功！已生成 ${detail.items?.length || 0} 个精选词条`, "success");
     $("inputManualTranscript").value = "";
-    $("subFileHint").textContent = "留空则自动联网检索该集台词";
+    $("subFileHint").textContent = "留空则自动解析影片/剧集核心短语与台词";
     switchView("episodes");
     await loadEpisodes(detail.id);
   } catch (err) {
@@ -1410,7 +1421,9 @@ async function handleAddKnownWords() {
 async function startPlacementRound1() {
   const data = await api("/api/placement/round1");
   state.placementBands = data.bands || [];
+  state.placementTotalR1 = data.total_words || 30;
   state.placementKnownR1 = new Set();
+  state.placementQuestionIds = [];
   state.placementAnswers = {};
   state.placementResult = null;
   state.placementStep = "round1";
@@ -1424,6 +1437,7 @@ async function startPlacementRound2() {
     body: JSON.stringify({ known_round1: knownArr }),
   });
   state.placementTier = data.tier;
+  state.placementQuestionIds = data.question_ids || (data.questions || []).map((q) => q.id);
   state.placementQuestions = data.questions || [];
   state.placementAnswers = {};
   state.placementStep = "round2";
@@ -1443,6 +1457,7 @@ async function submitPlacementTest() {
         known_round1: Array.from(state.placementKnownR1),
         tier: state.placementTier,
         answers: state.placementAnswers,
+        question_ids: state.placementQuestionIds,
         apply_now: true,
         save_known_words: $("chkSyncKnownR1")?.checked ?? true,
       }),
@@ -1472,9 +1487,9 @@ function renderPlacementView() {
         <div style="font-size:48px;margin-bottom:10px;">🎯</div>
         <h2 style="font-size:21px;margin-bottom:8px;">测出真实词汇边界，告别“推一堆简单词”</h2>
         <p style="color:var(--text-secondary);max-width:540px;margin:0 auto 22px;font-size:14px;">
-          第 1 轮（30 秒）：快速勾选你认识的分级单词；<br/>
-          第 2 轮（1 分钟）：8 道美剧真实台词语境题（5 道精准单字 + 3 道高频口语短语）。<br/>
-          测完后系统会自动调整词频拦截阈值，并把你分享给好友时也能让每位好友测出自己的专属难度！
+          第 1 轮：从大词库中<strong>随机抽取 30 个分级单词</strong>快速定位区间；<br/>
+          第 2 轮：<strong>随机抽取 12 道影视台词语境题</strong>（8 道临界单字 + 4 道高频口语短语），每次重测题目都不同！<br/>
+          测完后系统会自动校准词频过滤阈值，彻底告别“推一堆早就认识的低级词”。
         </p>
         <button class="btn-primary-lg" id="btnStartPlacement">🚀 开始 2 分钟词汇量测评</button>
       </div>
@@ -1492,7 +1507,10 @@ function renderPlacementView() {
             <h3 style="margin:0;">第 1 轮：请点选你确定认识的单词</h3>
             <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px;">看到能立刻反应出意思的就点亮，模棱两可的不要选</div>
           </div>
-          <span class="ep-code-pill">已选 ${count} / 20</span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button class="btn-secondary-sm" id="btnRerollR1" type="button">🎲 换一批随机词</button>
+            <span class="ep-code-pill">已选 ${count} / ${state.placementTotalR1 || 30}</span>
+          </div>
         </div>
 
         ${state.placementBands
@@ -1532,6 +1550,7 @@ function renderPlacementView() {
       state.placementStep = "intro";
       renderPlacementView();
     });
+    $("btnRerollR1")?.addEventListener("click", startPlacementRound1);
     $("btnGoRound2").addEventListener("click", startPlacementRound2);
     return;
   }
@@ -1736,24 +1755,64 @@ async function loadMobileConnectView() {
 }
 
 // ---------- Auth & Cloud Sync ----------
+function formatMediaBadge(ep) {
+  if (ep.media_type === "movie") {
+    return ep.episode && ep.episode > 1900 ? `🎬 电影 · ${ep.episode}` : "🎬 电影";
+  }
+  return `S${String(ep.season).padStart(2, "0")}E${String(ep.episode).padStart(2, "0")}`;
+}
+
+function setGenerateMediaType(type) {
+  state.generateMediaType = type === "movie" ? "movie" : "tv";
+  const isMovie = state.generateMediaType === "movie";
+  $("tabMediaTv")?.classList.toggle("active", !isMovie);
+  $("tabMediaMovie")?.classList.toggle("active", isMovie);
+  $("groupSeason")?.classList.toggle("hidden", isMovie);
+  $("groupEpisode")?.classList.toggle("hidden", isMovie);
+  $("groupMovieYear")?.classList.toggle("hidden", !isMovie);
+  $("quickChipsTv")?.classList.toggle("hidden", isMovie);
+  $("quickChipsMovie")?.classList.toggle("hidden", !isMovie);
+  if ($("labelMediaName")) {
+    $("labelMediaName").textContent = isMovie
+      ? "英语电影名称（中文或英文均可）"
+      : "电视剧名称（中文或英文均可）";
+  }
+  if ($("inputShowName")) {
+    $("inputShowName").placeholder = isMovie
+      ? "例如：盗梦空间、疯狂动物城、阿甘正传、Inception"
+      : "例如：摩登家庭、老友记、南方公园、Breaking Bad";
+  }
+}
+
+function getEffectiveCloudDisplayUrl() {
+  const apiBase = getApiBase();
+  if (apiBase) return apiBase;
+  if (location.hostname && !["127.0.0.1", "localhost"].includes(location.hostname)) {
+    return location.origin;
+  }
+  return "";
+}
+
 function renderAccountBadge() {
   const u = state.authUser;
-  const base = getApiBase();
+  const cloudUrl = getEffectiveCloudDisplayUrl();
   if (u) {
     $("accountName").textContent = u.display_name || u.username;
-    $("accountSub").textContent = base ? "☁️ 云端同步中" : "✅ 已登录 · 点击管理账号";
+    $("accountSub").textContent = cloudUrl ? "☁️ 云端实时同步已开启" : "✅ 本地模式已登录";
     if ($("btnMobileAccount")) $("btnMobileAccount").textContent = `👤 ${u.display_name || u.username}`;
     $("authLoggedInActions")?.classList.remove("hidden");
     if ($("authCurrentInfo")) $("authCurrentInfo").textContent = `当前账号：${u.username}`;
   } else {
-    $("accountName").textContent = state.requireAuth ? "请登录账号" : "本地模式（未登录）";
-    $("accountSub").textContent = "点击登录 · 跨端同步数据";
+    $("accountName").textContent = state.requireAuth ? "请登录账号" : "未登录";
+    $("accountSub").textContent = cloudUrl ? "☁️ 云端已就绪 · 点击登录同步" : "点击登录 · 跨端同步数据";
     if ($("btnMobileAccount")) $("btnMobileAccount").textContent = "👤 登录";
     $("authLoggedInActions")?.classList.add("hidden");
   }
-  if ($("settingCloudUrl")) $("settingCloudUrl").value = base;
+  if ($("settingCloudUrl")) $("settingCloudUrl").value = cloudUrl || DEFAULT_CLOUD_SERVER;
   if ($("cloudUrlHint")) {
-    $("cloudUrlHint").textContent = base ? `当前已连接云端服务器：${base}` : "当前连接：本地服务";
+    $("cloudUrlHint").textContent = cloudUrl
+      ? `☁️ 已自动连接云端同步服务器：${cloudUrl}（手机/电脑同账号实时同步）`
+      : "当前处于本地离线模式（填入云端网址即可恢复云同步）";
   }
 }
 
@@ -2040,6 +2099,9 @@ function bindGlobalEvents() {
     deferredInstallPrompt = null;
     $("btnMobileInstall").style.display = "none";
   });
+
+  $("tabMediaTv")?.addEventListener("click", () => setGenerateMediaType("tv"));
+  $("tabMediaMovie")?.addEventListener("click", () => setGenerateMediaType("movie"));
 
   document.querySelectorAll(".chip").forEach((c) => {
     c.addEventListener("click", () => {
