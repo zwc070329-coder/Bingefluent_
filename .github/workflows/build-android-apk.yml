@@ -121,17 +121,19 @@ jobs:
         run: |
           TAG="latest"
           TITLE="刷剧英语 BingeFluent · 正式版下载（Windows 电脑版 + Android 安卓版）"
-          NOTES="### 直接点击下方文件下载安装
-- 💻 **Windows 电脑版**：下载 \`BingeFluent-Windows.exe\`，双击即可打开独立桌面窗口（免安装、免配环境）
-- 📱 **Android 安卓版**：下载 \`BingeFluent-Android.apk\`，安装到手机即可使用
-- 🍎 **iPhone / iPad / 网页版**：浏览器直接访问 https://bingefluent.onrender.com ，Safari 点击「分享 → 添加到主屏幕」即可全屏当 App 用
+          cat << 'EOF' > release_notes.md
+          ### 直接点击下方文件下载安装
+          - 💻 **Windows 电脑版**：下载 `BingeFluent-Windows.exe`，双击即可打开独立桌面窗口（免安装、免配环境）
+          - 📱 **Android 安卓版**：下载 `BingeFluent-Android.apk`，安装到手机即可使用
+          - 🍎 **iPhone / iPad / 网页版**：浏览器直接访问 https://bingefluent.onrender.com ，Safari 点击「分享 → 添加到主屏幕」即可全屏当 App 用
 
-已内置永久云端同步服务器与官方免费 AI，注册登录即可多端实时同步片库、整集剧本与盲听闪卡！"
+          已内置永久云端同步服务器与官方免费 AI，注册登录即可多端实时同步片库、整集剧本与盲听闪卡！
+          EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" || true
+            gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md || true
             gh release upload "$TAG" BingeFluent-Android.apk --clobber
           else
             gh release create "$TAG" BingeFluent-Android.apk \
               --title "$TITLE" \
-              --notes "$NOTES"
+              --notes-file release_notes.md
           fi
