@@ -74,6 +74,7 @@ def is_too_basic_item(
     category: str,
     vocab_level: str,
     known_keys: Set[str],
+    custom_zipf_cutoff: float = 0.0,
 ) -> Tuple[bool, str]:
     """
     Returns (should_reject, reason).
@@ -95,7 +96,11 @@ def is_too_basic_item(
     if norm in known_keys or raw.lower() in known_keys:
         return True, "already_known"
 
-    cutoff = LEVEL_ZIPF_CUTOFF.get(vocab_level, 4.05)
+    cutoff = (
+        float(custom_zipf_cutoff)
+        if custom_zipf_cutoff and 2.8 <= float(custom_zipf_cutoff) <= 5.5
+        else LEVEL_ZIPF_CUTOFF.get(vocab_level, 4.05)
+    )
     words = _tokenize_words(raw)
     if not words:
         return True, "no_alpha_words"
@@ -149,6 +154,7 @@ def filter_vocab_items(
     vocab_level: str,
     known_terms: Iterable[str],
     max_plot_items: int = 2,
+    custom_zipf_cutoff: float = 0.0,
 ) -> Tuple[List[dict], List[str]]:
     """
     Filter raw AI-generated vocab items, deduplicate, cap plot items,
@@ -177,7 +183,9 @@ def filter_vocab_items(
         if not norm or norm in seen_keys:
             continue
 
-        reject, _reason = is_too_basic_item(term, cat, vocab_level, known_keys)
+        reject, _reason = is_too_basic_item(
+            term, cat, vocab_level, known_keys, custom_zipf_cutoff=custom_zipf_cutoff
+        )
         if reject:
             rejected.append(term)
             continue

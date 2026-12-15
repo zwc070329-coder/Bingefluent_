@@ -338,7 +338,10 @@ def generate_episode_analysis(
             src = "gemini_search"
 
         kept, _ = filter_vocab_items(
-            [it.model_dump() for it in res.items], settings.vocab_level, known_words
+            [it.model_dump() for it in res.items],
+            settings.vocab_level,
+            known_words,
+            custom_zipf_cutoff=settings.custom_zipf_cutoff,
         )
         res.items = [VocabItemSchema(**it) for it in kept]
         return res, src, url
@@ -418,6 +421,7 @@ CRITICAL RULES:
         vocab_level=settings.vocab_level,
         known_terms=known_words,
         max_plot_items=2,
+        custom_zipf_cutoff=settings.custom_zipf_cutoff,
     )
 
     # Automatic Top-Up Pass if too many basic items were filtered out (< 12 remaining and not manual short text)
@@ -450,6 +454,7 @@ STRICTLY NO elementary words, NO basic grammar pairs ('try to', 'instead of'), N
                 vocab_level=settings.vocab_level,
                 known_terms=known_words,
                 max_plot_items=2,
+                custom_zipf_cutoff=settings.custom_zipf_cutoff,
             )
         except Exception:
             pass

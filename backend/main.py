@@ -30,9 +30,10 @@ from backend.config import (
     save_settings,
 )
 from backend.placement_test import (
-    evaluate_placement,
-    get_round1_data,
-    get_round2_questions,
+    get_corpus_size,
+    start_placement_session,
+    submit_stage1,
+    submit_stage2_answer,
 )
 from backend.script_fetcher import (
     fetch_full_episode_script,
@@ -275,17 +276,16 @@ class AddVocabItemRequest(BaseModel):
     difficulty: str = "B2"
 
 
-class PlacementRound2Request(BaseModel):
-    known_round1: List[str] = Field(default_factory=list)
+class PlacementStage1Request(BaseModel):
+    session_id: str
+    known_words: List[str] = Field(default_factory=list)
 
 
-class PlacementSubmitRequest(BaseModel):
-    known_round1: List[str] = Field(default_factory=list)
-    tier: str = "mid"
-    answers: Dict[str, int] = Field(default_factory=dict)
-    question_ids: List[str] = Field(default_factory=list)
+class PlacementAnswerRequest(BaseModel):
+    session_id: str
+    selected_index: Optional[int] = None
+    dont_know: bool = False
     apply_now: bool = True
-    save_known_words: bool = False
 
 
 _LOOKUP_CACHE: Dict[tuple, Dict[str, Any]] = {}
@@ -1005,37 +1005,56 @@ async def api_tts(
     return FileResponse(path=str(audio_path), media_type="audio/mpeg")
 
 
-# ---------- Vocabulary Placement Test ----------
-@app.get("/api/placement/round1")
-def api_placement_round1() -> Dict[str, Any]:
-    return get_round1_data()
+# ---------- Scientific CAT-IRT Vocabulary Placement Test ----------
+@app.get("/api/placement/info")
+def api_placement_info() -> Dict[str, Any]:
+    return {
+        "corpus_size": get_corpus_size(),
+        "stage1_total": 60,
+        "stage2_vocab_total": 20,
+        "stage2_idiom_total": 6,
+    }
 
 
-@app.post("/api/placement/round2")
-def api_placement_round2(req: PlacementRound2Request) -> Dict[str, Any]:
-    return get_round2_questions(req.known_round1)
+@app.post("/api/placement/start")
+def api_placement_start() -> Dict[str, Any]:
+    return start_placement_session()
 
 
-@app.post("/api/placement/submit")
-def api_placement_submit(
-    req: PlacementSubmitRequest, user_id: int = Depends(get_current_user_id)
+@app.post("/api/placement/stage1")
+def api_placement_stage1(req: PlacementStage1Request) -> Dict[str, Any]:
+    try:
+        return submit_stage1(req.session_id, req.known_words)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/placement/answer")
+def api_placement_answer(
+    req: PlacementAnswerRequest, user_id: int = Depends(get_current_user_id)
 ) -> Dict[str, Any]:
-    result = evaluate_placement(
-        req.known_round1, req.tier, req.answers, question_ids=req.question_ids or None
-    )
-    if req.apply_now:
+    try:
+        resp = submit_stage2_answer(
+            req.session_id,
+            selected_index=req.selected_index,
+            dont_know=req.dont_know,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if resp.get("done") and req.apply_now:
+        res = resp["result"]
         current = get_effective_settings(user_id)
-        current.vocab_level = result["recommended_level"]
-        current.focus_mode = result["recommended_focus"]
+        current.vocab_level = res["recommended_level"]
+        current.focus_mode = res["recommended_focus"]
+        current.estimated_vocab_size = int(res["estimated_vocab"])
+        current.custom_zipf_cutoff = float(res["recommended_zipf_cutoff"])
         if user_id > 0:
             db.save_user_settings_dict(user_id, current.model_dump())
         else:
             save_settings(current)
-    if req.save_known_words and req.known_round1:
-        for w in req.known_round1:
-            db.add_known_word(w, user_id=user_id)
-    result["applied"] = req.apply_now
-    return result
+        res["applied"] = True
+    return resp
 
 
 # ---------- Mobile PWA Connect & Share ----------

@@ -82,6 +82,8 @@ class UserSettings(BaseModel):
     gemini_model: str = "gemini-4-hydrogen"
     vocab_level: str = "5000-6000"
     focus_mode: str = "phrases_first"
+    estimated_vocab_size: int = 0
+    custom_zipf_cutoff: float = 0.0
     target_items: int = 24
     tts_voice: str = "en-US-AriaNeural"
     spoiler_shield_default: bool = True

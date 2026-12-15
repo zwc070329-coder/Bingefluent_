@@ -23,15 +23,16 @@ const state = {
   scriptPopupItem: null,
   scriptLookupLoading: false,
   scriptLookupTerm: "",
-  // Placement test state
-  placementStep: "intro", // 'intro' | 'round1' | 'round2' | 'result'
-  placementBands: [],
-  placementTotalR1: 30,
-  placementKnownR1: new Set(),
-  placementTier: "mid",
-  placementQuestionIds: [],
-  placementQuestions: [],
-  placementAnswers: {},
+  // Placement test state (2-stage pseudoword + CAT-IRT)
+  placementStep: "intro", // 'intro' | 'stage1' | 'stage2' | 'result'
+  placementSessionId: "",
+  placementCorpusSize: 18000,
+  placementStage1Words: [],
+  placementKnownS1: new Set(),
+  placementStage1Summary: null,
+  placementCurrentQ: null,
+  placementLastFeedback: null,
+  placementBusy: false,
   placementResult: null,
   generateMediaType: "tv", // 'tv' | 'movie'
   // Flashcard / Review runner state
@@ -1583,63 +1584,96 @@ async function handleAddKnownWords() {
   refreshStats();
 }
 
-// ---------- Vocabulary Placement Test ----------
-async function startPlacementRound1() {
-  const data = await api("/api/placement/round1");
-  state.placementBands = data.bands || [];
-  state.placementTotalR1 = data.total_words || 30;
-  state.placementKnownR1 = new Set();
-  state.placementQuestionIds = [];
-  state.placementAnswers = {};
-  state.placementResult = null;
-  state.placementStep = "round1";
-  renderPlacementView();
-}
-
-async function startPlacementRound2() {
-  const knownArr = Array.from(state.placementKnownR1);
-  const data = await api("/api/placement/round2", {
-    method: "POST",
-    body: JSON.stringify({ known_round1: knownArr }),
-  });
-  state.placementTier = data.tier;
-  state.placementQuestionIds = data.question_ids || (data.questions || []).map((q) => q.id);
-  state.placementQuestions = data.questions || [];
-  state.placementAnswers = {};
-  state.placementStep = "round2";
-  renderPlacementView();
-}
-
-async function submitPlacementTest() {
-  const btn = $("btnSubmitPlacement");
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "⏳ 正在评估并配置词库...";
+// ---------- Scientific 2-Stage CAT-IRT Vocabulary Placement Test ----------
+async function startPlacementTest() {
+  const stage = $("placementStage");
+  if (stage) {
+    stage.innerHTML = `<div class="card-surface" style="text-align:center;padding:48px 24px;"><div class="spinner" style="margin:0 auto 14px;"></div><div style="color:var(--text-secondary);font-size:14px;">正在从 18,000 词库随机抽题...</div></div>`;
   }
   try {
-    const res = await api("/api/placement/submit", {
-      method: "POST",
-      body: JSON.stringify({
-        known_round1: Array.from(state.placementKnownR1),
-        tier: state.placementTier,
-        answers: state.placementAnswers,
-        question_ids: state.placementQuestionIds,
-        apply_now: true,
-        save_known_words: $("chkSyncKnownR1")?.checked ?? true,
-      }),
-    });
-    state.placementResult = res;
-    state.placementStep = "result";
-    toast(`✅ 测评完成！已自动为你设定 ${res.recommended_level} 词库筛选门槛`, "success");
-    await loadSettingsView();
-    await refreshStats();
+    const data = await api("/api/placement/start", { method: "POST" });
+    state.placementSessionId = data.session_id;
+    state.placementCorpusSize = data.corpus_size || 18000;
+    state.placementStage1Words = data.words || [];
+    state.placementKnownS1 = new Set();
+    state.placementStage1Summary = null;
+    state.placementCurrentQ = null;
+    state.placementLastFeedback = null;
+    state.placementBusy = false;
+    state.placementResult = null;
+    state.placementStep = "stage1";
     renderPlacementView();
   } catch (err) {
     toast(err.message, "error");
+    state.placementStep = "intro";
+    renderPlacementView();
+  }
+}
+
+async function submitPlacementStage1() {
+  if (state.placementBusy) return;
+  state.placementBusy = true;
+  const btn = $("btnSubmitStage1");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "校准区间中...";
+  }
+  try {
+    const data = await api("/api/placement/stage1", {
+      method: "POST",
+      body: JSON.stringify({
+        session_id: state.placementSessionId,
+        known_words: Array.from(state.placementKnownS1),
+      }),
+    });
+    state.placementStage1Summary = data.stage1_summary || null;
+    state.placementCurrentQ = data.question;
+    state.placementLastFeedback = null;
+    state.placementStep = "stage2";
+    state.placementBusy = false;
+    renderPlacementView();
+  } catch (err) {
+    state.placementBusy = false;
+    toast(err.message, "error");
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "✅ 提交并自动应用筛选规则";
+      btn.textContent = "进入第二阶段：逐题自适应精测 →";
     }
+  }
+}
+
+async function submitPlacementAnswer(selectedIndex, dontKnow = false) {
+  if (state.placementBusy || !state.placementSessionId) return;
+  state.placementBusy = true;
+  document.querySelectorAll(".cat-opt-btn, #btnCatDontKnow").forEach((b) => (b.disabled = true));
+  try {
+    const data = await api("/api/placement/answer", {
+      method: "POST",
+      body: JSON.stringify({
+        session_id: state.placementSessionId,
+        selected_index: dontKnow ? null : selectedIndex,
+        dont_know: !!dontKnow,
+        apply_now: true,
+      }),
+    });
+    state.placementLastFeedback = data.last_feedback || null;
+    state.placementBusy = false;
+    if (data.done) {
+      state.placementResult = data.result;
+      state.placementCurrentQ = null;
+      state.placementStep = "result";
+      toast(`测评完成：约 ${data.result.estimated_vocab.toLocaleString()} 词，已自动校准过滤门槛`, "success");
+      await loadSettingsView();
+      await refreshStats();
+      renderPlacementView();
+    } else {
+      state.placementCurrentQ = data.question;
+      renderPlacementView();
+    }
+  } catch (err) {
+    state.placementBusy = false;
+    toast(err.message, "error");
+    renderPlacementView();
   }
 }
 
@@ -1648,139 +1682,163 @@ function renderPlacementView() {
   if (!stage) return;
 
   if (state.placementStep === "intro") {
+    const prevEst = state.settings?.estimated_vocab_size;
+    const prevZipf = state.settings?.custom_zipf_cutoff;
+    const prevBadge = prevEst
+      ? `<div class="pt-prev-banner">上次测评估算：<strong>${Number(prevEst).toLocaleString()} 词</strong>（专属过滤门槛 Zipf ${prevZipf || "默认"}）</div>`
+      : "";
     stage.innerHTML = `
-      <div class="card-surface" style="text-align:center;padding:34px 24px;">
-        <div style="font-size:48px;margin-bottom:10px;">🎯</div>
-        <h2 style="font-size:21px;margin-bottom:8px;">测出真实词汇边界，告别“推一堆简单词”</h2>
-        <p style="color:var(--text-secondary);max-width:540px;margin:0 auto 22px;font-size:14px;">
-          第 1 轮：从大词库中<strong>随机抽取 30 个分级单词</strong>快速定位区间；<br/>
-          第 2 轮：<strong>随机抽取 12 道影视台词语境题</strong>（8 道临界单字 + 4 道高频口语短语），每次重测题目都不同！<br/>
-          测完后系统会自动校准词频过滤阈值，彻底告别“推一堆早就认识的低级词”。
+      <div class="card-surface pt-intro-card">
+        ${prevBadge}
+        <h2 class="pt-intro-title">科学测出真实词汇边界</h2>
+        <p class="pt-intro-desc">
+          基于 <strong>18,000 词</strong> 影视与通用语料分级大词库，每次开测由系统自动随机抽题，结合假词防虚高校准与 CAT-IRT 实时自适应算法，约 2.5 分钟精准锁定你的词汇量。
         </p>
-        <button class="btn-primary-lg" id="btnStartPlacement">🚀 开始 2 分钟词汇量测评</button>
+
+        <div class="pt-steps-grid">
+          <div class="pt-step-box">
+            <div class="pt-step-num">01</div>
+            <div class="pt-step-name">60 词宽频速扫</div>
+            <div class="pt-step-sub">跨 1k–18k 随机抽词，内置隐藏假词自动剔除虚高水分</div>
+          </div>
+          <div class="pt-step-box">
+            <div class="pt-step-num">02</div>
+            <div class="pt-step-name">20 题自适应精测</div>
+            <div class="pt-step-sub">答对升难、答错降难，逐题逼近真实边界，不瞎蒙</div>
+          </div>
+          <div class="pt-step-box">
+            <div class="pt-step-num">03</div>
+            <div class="pt-step-name">6 题影视短语</div>
+            <div class="pt-step-sub">独立评估美剧口语熟练度，测完自动写入专属过滤门槛</div>
+          </div>
+        </div>
+
+        <button class="btn-primary-lg" id="btnStartPlacement" type="button">开始测评</button>
       </div>
     `;
-    $("btnStartPlacement").addEventListener("click", startPlacementRound1);
+    $("btnStartPlacement").addEventListener("click", startPlacementTest);
     return;
   }
 
-  if (state.placementStep === "round1") {
-    const count = state.placementKnownR1.size;
+  if (state.placementStep === "stage1") {
+    const total = state.placementStage1Words.length || 60;
+    const count = state.placementKnownS1.size;
     stage.innerHTML = `
       <div class="card-surface">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:8px;">
+        <div class="pt-stage-head">
           <div>
-            <h3 style="margin:0;">第 1 轮：请点选你确定认识的单词</h3>
-            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px;">看到能立刻反应出意思的就点亮，模棱两可的不要选</div>
+            <div class="pt-stage-kicker">第一阶段 / 共两阶段</div>
+            <h3 class="pt-stage-title">勾选你一眼确定认识的英文词</h3>
+            <div class="pt-stage-sub">只选确定知道意思的词；拿不准或没见过的请勿勾选（系统内置防盲选校验）。</div>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <button class="btn-secondary-sm" id="btnRerollR1" type="button">🎲 换一批随机词</button>
-            <span class="ep-code-pill">已选 ${count} / ${state.placementTotalR1 || 30}</span>
-          </div>
+          <span class="lib-code-pill" id="ptStage1Counter">已选 ${count} / ${total}</span>
         </div>
 
-        ${state.placementBands
-          .map(
-            (b) => `
-          <div class="placement-band">
-            <div class="placement-band-title">${escapeHtml(b.label)}</div>
-            <div class="placement-word-grid">
-              ${b.words
-                .map((w) => {
-                  const sel = state.placementKnownR1.has(w) ? "selected" : "";
-                  return `<button class="pword-btn ${sel}" data-r1-word="${escapeHtml(w)}">${escapeHtml(w)}</button>`;
-                })
-                .join("")}
-            </div>
-          </div>
-        `
-          )
-          .join("")}
+        <div class="pt-word-grid">
+          ${state.placementStage1Words
+            .map((w) => {
+              const sel = state.placementKnownS1.has(w) ? "selected" : "";
+              return `<button class="pt-word-chip ${sel}" data-s1-word="${escapeHtml(w)}" type="button">${escapeHtml(w)}</button>`;
+            })
+            .join("")}
+        </div>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:20px;flex-wrap:wrap;gap:10px;">
-          <button class="btn-secondary-sm" id="btnPlacementBackIntro">返回</button>
-          <button class="btn-primary-lg" id="btnGoRound2">下一步：进入第 2 轮语境校准 →</button>
+        <div class="pt-footer-bar">
+          <button class="btn-ghost-sm" id="btnPlacementAbort" type="button">取消</button>
+          <button class="btn-primary-lg" id="btnSubmitStage1" type="button">进入第二阶段：逐题自适应精测 →</button>
         </div>
       </div>
     `;
 
-    stage.querySelectorAll("[data-r1-word]").forEach((btn) => {
+    // Fast in-place toggle without re-rendering all 60 DOM nodes
+    stage.querySelectorAll("[data-s1-word]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const w = btn.dataset.r1Word;
-        if (state.placementKnownR1.has(w)) state.placementKnownR1.delete(w);
-        else state.placementKnownR1.add(w);
-        renderPlacementView();
+        const w = btn.dataset.s1Word;
+        if (state.placementKnownS1.has(w)) {
+          state.placementKnownS1.delete(w);
+          btn.classList.remove("selected");
+        } else {
+          state.placementKnownS1.add(w);
+          btn.classList.add("selected");
+        }
+        const counter = $("ptStage1Counter");
+        if (counter) counter.textContent = `已选 ${state.placementKnownS1.size} / ${total}`;
       });
     });
-    $("btnPlacementBackIntro").addEventListener("click", () => {
+
+    $("btnPlacementAbort").addEventListener("click", () => {
       state.placementStep = "intro";
       renderPlacementView();
     });
-    $("btnRerollR1")?.addEventListener("click", startPlacementRound1);
-    $("btnGoRound2").addEventListener("click", startPlacementRound2);
+    $("btnSubmitStage1").addEventListener("click", submitPlacementStage1);
     return;
   }
 
-  if (state.placementStep === "round2") {
-    const answeredCount = Object.keys(state.placementAnswers).length;
-    const total = state.placementQuestions.length;
+  if (state.placementStep === "stage2" && state.placementCurrentQ) {
+    const q = state.placementCurrentQ;
+    const pct = Math.round(((q.step - 1) / Math.max(q.total_steps, 1)) * 100);
+    const fb = state.placementLastFeedback;
+    const fbHtml = fb
+      ? `
+        <div class="cat-feedback ${fb.is_correct ? "ok" : "miss"}">
+          <span>${fb.is_correct ? "✓" : fb.dont_know ? "·" : "×"}</span>
+          <strong>${escapeHtml(fb.prompt)}</strong>
+          <span>${escapeHtml(fb.correct_gloss)}</span>
+        </div>
+      `
+      : state.placementStage1Summary
+      ? `<div class="cat-feedback neutral">${escapeHtml(state.placementStage1Summary.calibration_note)}</div>`
+      : "";
+
     stage.innerHTML = `
-      <div class="card-surface">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:8px;">
-          <div>
-            <h3 style="margin:0;">第 2 轮：美剧台词精准校准（${answeredCount}/${total}）</h3>
-            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px;">选出加粗部分最贴合句意的中文；不会的请直接点「不知道（不蒙）」，这样测出来最准！</div>
-          </div>
+      <div class="fc-progress-row">
+        <span>${escapeHtml(q.tag)} · 第 ${q.step} / ${q.total_steps} 题</span>
+        <span>${pct}%</span>
+      </div>
+      <div class="fc-progress-bar">
+        <div class="fc-progress-fill" style="width:${pct}%"></div>
+      </div>
+
+      ${fbHtml}
+
+      <div class="card-surface cat-card">
+        <div class="cat-word-row">
+          <div class="cat-word selectable">${escapeHtml(q.prompt)}</div>
+          <button class="speaker-icon-btn" id="btnCatSpeak" type="button" title="听发音" aria-label="听发音">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+          </button>
         </div>
 
-        ${state.placementQuestions
-          .map((q, idx) => {
-            const chosen = state.placementAnswers[q.id];
-            const formattedSent = escapeHtml(q.sentence).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-            const badge = q.type === "phrase" ? `<span class="badge badge-phrase">🔥 美剧口语短语</span>` : `<span class="badge badge-vocab">📘 核心单字</span>`;
-            return `
-              <div class="quiz-card">
-                <div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;">
-                  <span style="font-size:12px;color:var(--text-muted);font-weight:700;">第 ${idx + 1} 题</span>
-                  ${badge}
-                </div>
-                <div class="quiz-sentence">${formattedSent}</div>
-                <div class="quiz-options">
-                  ${q.options
-                    .map(
-                      (opt, oi) => `
-                    <button class="quiz-opt-btn ${chosen === oi ? "chosen" : ""}" data-qid="${q.id}" data-oi="${oi}">
-                      ${String.fromCharCode(65 + oi)}. ${escapeHtml(opt)}
-                    </button>
-                  `
-                    )
-                    .join("")}
-                  <button class="quiz-opt-btn skip-btn ${chosen === -1 ? "chosen" : ""}" data-qid="${q.id}" data-oi="-1">
-                    ❓ 不知道（不蒙，直接跳过）
-                  </button>
-                </div>
-              </div>
-            `;
-          })
-          .join("")}
-
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px;flex-wrap:wrap;gap:12px;">
-          <label class="toggle-pill">
-            <input type="checkbox" id="chkSyncKnownR1" checked />
-            <span>顺便把第 1 轮已认识的词加入「已知词库」</span>
-          </label>
-          <button class="btn-primary-lg" id="btnSubmitPlacement">✅ 提交并自动应用筛选规则</button>
+        <div class="cat-options">
+          ${q.options
+            .map(
+              (opt, idx) => `
+            <button class="cat-opt-btn" data-cat-opt="${idx}" type="button">
+              <span class="cat-opt-key">${String.fromCharCode(65 + idx)}</span>
+              <span class="cat-opt-text">${escapeHtml(opt)}</span>
+            </button>
+          `
+            )
+            .join("")}
         </div>
+
+        <button class="cat-idk-btn" id="btnCatDontKnow" type="button">
+          不认识，跳过本题（不猜测更准确）
+        </button>
       </div>
     `;
 
-    stage.querySelectorAll("[data-qid]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.placementAnswers[btn.dataset.qid] = Number(btn.dataset.oi);
-        renderPlacementView();
-      });
+    $("btnCatSpeak")?.addEventListener("click", (e) => {
+      playAudio(q.prompt, false, e.currentTarget);
     });
-    $("btnSubmitPlacement").addEventListener("click", submitPlacementTest);
+    stage.querySelectorAll("[data-cat-opt]").forEach((btn) => {
+      btn.addEventListener("click", () => submitPlacementAnswer(Number(btn.dataset.catOpt), false));
+    });
+    $("btnCatDontKnow")?.addEventListener("click", () => submitPlacementAnswer(null, true));
     return;
   }
 
@@ -1788,52 +1846,68 @@ function renderPlacementView() {
     const r = state.placementResult;
     const focusName =
       r.recommended_focus === "phrases_first"
-        ? "🔥 口语短语 & 动词短语优先"
+        ? "口语短语优先"
         : r.recommended_focus === "balanced"
-        ? "⚖️ 短语与单字均衡"
-        : "📘 进阶单字优先";
+        ? "短语与单字均衡"
+        : "进阶单字优先";
 
     stage.innerHTML = `
       <div class="card-surface">
-        <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
-          <span class="badge badge-recur" style="font-size:13px;padding:5px 12px;">✅ 已自动应用到生词筛选引擎</span>
+        <div class="pt-stage-kicker" style="color:var(--green-fg);">✓ 已自动校准并写入你的专属过滤引擎</div>
+
+        <div class="pt-result-grid">
+          <div class="pt-metric-card">
+            <div class="pt-metric-label">估算英语阅读词汇量</div>
+            <div class="pt-metric-num">${Number(r.estimated_vocab).toLocaleString()} <span class="pt-metric-margin">± ${Number(r.margin_of_error).toLocaleString()}</span></div>
+            <div class="pt-metric-sub">${escapeHtml(r.cefr_label)} · 词频过滤门槛 Zipf ${r.recommended_zipf_cutoff}</div>
+          </div>
+
+          <div class="pt-metric-card">
+            <div class="pt-metric-label">美剧口语短语熟练度</div>
+            <div class="pt-metric-num">${r.idiom_accuracy_pct}%</div>
+            <div class="pt-metric-sub">答对 ${r.idiom_correct}/${r.idiom_answered} 题 · 推荐策略：${focusName}</div>
+          </div>
         </div>
 
-        <div class="result-hero">
-          <div class="result-metric">
-            <div class="result-metric-label">估算单字词汇量（自动设定档位：${escapeHtml(r.recommended_level)}）</div>
-            <div class="result-metric-value">${escapeHtml(r.estimated_vocab_range)}</div>
-            <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">第 2 轮单字答对 ${r.vocab_correct} / ${r.vocab_total} 题</div>
-          </div>
-          <div class="result-metric blue">
-            <div class="result-metric-label">美剧口语短语掌握度 · 推荐模式</div>
-            <div class="result-metric-value">${escapeHtml(r.phrase_level_label)}</div>
-            <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">短语题答对 ${r.phrase_correct} / ${r.phrase_total} 题 · ${focusName}</div>
-          </div>
+        <div class="pt-summary-box">${escapeHtml(r.summary)}</div>
+
+        <div class="pt-diag-meta">
+          <span>初筛假词误勾率：${r.stage1_false_alarm_pct}%（${r.stage1_fake_checked}/12）</span>
+          <span>自适应单字答对：${r.vocab_correct}/${r.vocab_answered}（主动跳过 ${r.vocab_dont_know} 题）</span>
         </div>
 
-        <div class="ep-summary" style="margin-bottom:18px;">💡 ${escapeHtml(r.diagnosis_zh)}</div>
-
-        <h3 style="margin-bottom:10px;">📖 第 2 轮题目解析（顺手记住不会的词）</h3>
-        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:20px;">
-          ${(r.review_details || [])
-            .map(
-              (d) => `
-            <div class="example-row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-              <div>
-                <strong>${d.is_correct ? "✅" : "❌"} ${escapeHtml(d.term)}</strong>
-                <span style="color:var(--text-secondary);font-size:13px;margin-left:8px;">${escapeHtml(d.explain)}</span>
+        ${
+          r.recent_review?.length
+            ? `
+          <div class="pt-review-head">最近测试词汇回顾</div>
+          <div class="pt-review-list">
+            ${r.recent_review
+              .map(
+                (item) => `
+              <div class="pt-review-row">
+                <div class="pt-review-left">
+                  <span class="pt-mark ${item.is_correct ? "ok" : "miss"}">${item.is_correct ? "✓" : item.dont_know ? "·" : "×"}</span>
+                  <strong class="selectable">${escapeHtml(item.prompt)}</strong>
+                  <span class="pt-review-gloss">${escapeHtml(item.correct_gloss)}</span>
+                </div>
+                <button class="speaker-icon-btn" style="width:32px;height:32px;" data-play-placement="${escapeHtml(item.prompt)}" type="button" title="听发音">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="width:17px;height:17px;">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  </svg>
+                </button>
               </div>
-              <button class="btn-mini" data-play-placement="${escapeHtml(d.term)}">🔊</button>
-            </div>
-          `
-            )
-            .join("")}
-        </div>
+            `
+              )
+              .join("")}
+          </div>
+        `
+            : ""
+        }
 
-        <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;">
-          <button class="btn-secondary-sm" id="btnRetakePlacement">🔄 重新测评</button>
-          <button class="btn-primary-lg" id="btnGoGenerateAfterTest">✨ 马上按新水平解析一集剧</button>
+        <div class="pt-footer-bar">
+          <button class="btn-secondary-sm" id="btnRetakePlacement" type="button">重新测评</button>
+          <button class="btn-primary-lg" id="btnGoGenerateAfterTest" type="button">按新画像解析剧集 / 电影</button>
         </div>
       </div>
     `;
@@ -1841,7 +1915,7 @@ function renderPlacementView() {
     stage.querySelectorAll("[data-play-placement]").forEach((b) => {
       b.addEventListener("click", () => playAudio(b.dataset.playPlacement, false, b));
     });
-    $("btnRetakePlacement").addEventListener("click", startPlacementRound1);
+    $("btnRetakePlacement").addEventListener("click", startPlacementTest);
     $("btnGoGenerateAfterTest").addEventListener("click", () => switchView("generate"));
   }
 }
@@ -2356,9 +2430,21 @@ function bindGlobalEvents() {
     }
   });
 
-  // Keyboard shortcuts for flashcards / review
+  // Keyboard shortcuts for flashcards / review / placement Stage 2
   document.addEventListener("keydown", (e) => {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+
+    if (state.currentView === "placement" && state.placementStep === "stage2" && state.placementCurrentQ && !state.placementBusy) {
+      if (["1", "2", "3", "4"].includes(e.key)) {
+        e.preventDefault();
+        submitPlacementAnswer(Number(e.key) - 1, false);
+      } else if (e.key === "0") {
+        e.preventDefault();
+        submitPlacementAnswer(null, true);
+      }
+      return;
+    }
+
     if (state.currentView !== "flashcards" && state.currentView !== "review") return;
 
     const mode = state.currentView === "flashcards" ? "fc" : "review";
