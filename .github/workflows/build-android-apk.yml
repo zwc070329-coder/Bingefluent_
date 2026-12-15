@@ -119,11 +119,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="latest-android"
+          TAG="latest"
+          TITLE="刷剧英语 BingeFluent · 正式版下载（Windows 电脑版 + Android 安卓版）"
+          NOTES="### 直接点击下方文件下载安装
+- 💻 **Windows 电脑版**：下载 \`BingeFluent-Windows.exe\`，双击即可打开独立桌面窗口（免安装、免配环境）
+- 📱 **Android 安卓版**：下载 \`BingeFluent-Android.apk\`，安装到手机即可使用
+- 🍎 **iPhone / iPad / 网页版**：浏览器直接访问 https://bingefluent.onrender.com ，Safari 点击「分享 → 添加到主屏幕」即可全屏当 App 用
+
+已内置永久云端同步服务器与官方免费 AI，注册登录即可多端实时同步片库、整集剧本与盲听闪卡！"
           if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" || true
             gh release upload "$TAG" BingeFluent-Android.apk --clobber
           else
             gh release create "$TAG" BingeFluent-Android.apk \
-              --title "刷剧英语 BingeFluent · 安卓最新安装包" \
-              --notes "直接点击下方 **BingeFluent-Android.apk** 即可下载安装到安卓手机！已内置永久云端服务器，免填网址，注册/登录即可与电脑端实时同步。"
+              --title "$TITLE" \
+              --notes "$NOTES"
           fi
