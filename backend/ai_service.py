@@ -96,41 +96,68 @@ def _call_openai_compat(
         headers["HTTP-Referer"] = "https://bingefluent.onrender.com"
         headers["X-Title"] = "BingeFluent"
 
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "temperature": 0.45,
-        "max_tokens": 4500 if is_openrouter else 6000,
-    }
-    if model == "deepseek-reasoner":
-        payload.pop("temperature", None)
-    elif json_mode and not is_openrouter:
-        # Some OpenRouter :free endpoints don't accept response_format; prompt already enforces strict JSON
-        payload["response_format"] = {"type": "json_object"}
+    # For OpenRouter free models, try fallback free models automatically on upstream 429/502/empty content
+    candidate_models = [model]
+    if is_openrouter and (model == "openrouter/free" or model.endswith(":free")):
+        for fb in (
+            "openrouter/free",
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            "z-ai/glm-5.3:free",
+            "google/gemma-4-31b-it:free",
+        ):
+            if fb not in candidate_models:
+                candidate_models.append(fb)
 
+    last_err: Exception | None = None
     with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-        resp = client.post(url, headers=headers, json=payload)
-        if resp.status_code >= 400:
-            try:
-                err_data = resp.json()
-                err_msg = err_data.get("error", {}).get("message") or resp.text
-            except Exception:
-                err_msg = resp.text
-            raise RuntimeError(f"API 返回错误 ({resp.status_code})：{err_msg}")
-        try:
-            data = resp.json()
-        except Exception:
-            raise RuntimeError(
-                f"API 返回非 JSON 内容 (HTTP {resp.status_code}, {resp.headers.get('content-type')}): {resp.text[:200]!r}"
-            )
+        for cand_model in candidate_models:
+            payload = {
+                "model": cand_model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "temperature": 0.45,
+                "max_tokens": 4500 if is_openrouter else 6000,
+            }
+            if cand_model == "deepseek-reasoner":
+                payload.pop("temperature", None)
+            elif json_mode and not is_openrouter:
+                payload["response_format"] = {"type": "json_object"}
 
-    choices = data.get("choices") or []
-    if not choices:
-        raise RuntimeError("模型未返回任何内容。")
-    return choices[0].get("message", {}).get("content", "") or ""
+            try:
+                resp = client.post(url, headers=headers, json=payload)
+            except Exception as exc:
+                last_err = exc
+                continue
+
+            if resp.status_code >= 400:
+                try:
+                    err_data = resp.json()
+                    err_msg = err_data.get("error", {}).get("message") or resp.text
+                except Exception:
+                    err_msg = resp.text
+                last_err = RuntimeError(f"API 返回错误 ({resp.status_code})：{err_msg}")
+                # Retry next free fallback on rate-limit / transient upstream errors
+                if is_openrouter and resp.status_code in (400, 429, 500, 502, 503):
+                    continue
+                raise last_err
+
+            try:
+                data = resp.json()
+            except Exception:
+                last_err = RuntimeError(
+                    f"API 返回非 JSON 内容 (HTTP {resp.status_code}, {resp.headers.get('content-type')}): {resp.text[:200]!r}"
+                )
+                continue
+
+            choices = data.get("choices") or []
+            content = (choices[0].get("message", {}).get("content", "") or "").strip() if choices else ""
+            if content:
+                return content
+            last_err = RuntimeError("模型未返回有效文本内容。")
+
+    raise last_err or RuntimeError("模型未返回任何内容。")
 
 
 def test_connection(

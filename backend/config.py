@@ -14,12 +14,13 @@ AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 PROVIDER_PRESETS = {
     "openrouter": {
-        "name": "OpenRouter（官方免费模型 · Gemma 4 / GLM 5.3）",
+        "name": "OpenRouter（官方永久免费 · 智能路由）",
         "base_url": "https://openrouter.ai/api/v1",
         "models": [
-            {"id": "google/gemma-4-31b-it:free", "label": "Google Gemma 4 31B（免费高质推荐）"},
-            {"id": "z-ai/glm-5.3:free", "label": "智谱 GLM 5.3（免费中文理解极佳）"},
-            {"id": "google/gemma-4-26b-a4b-it:free", "label": "Google Gemma 4 26B MoE（免费高速）"},
+            {"id": "openrouter/free", "label": "OpenRouter 免费智能路由（自动挑最快可用 · 推荐）"},
+            {"id": "nvidia/nemotron-3-ultra-550b-a55b:free", "label": "NVIDIA Nemotron 3 Ultra 550B（免费高质）"},
+            {"id": "google/gemma-4-31b-it:free", "label": "Google Gemma 4 31B（免费）"},
+            {"id": "z-ai/glm-5.3:free", "label": "智谱 GLM 5.3（免费）"},
         ],
     },
     "groq": {
