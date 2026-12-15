@@ -1917,8 +1917,10 @@ async function loadSettingsView() {
   $("settingSpoilerDefault").checked = s.spoiler_shield_default;
   $("settingApiKey").value = "";
 
-  $("settingKeyStatus").textContent = s.has_api_key
-    ? `当前已保存密钥：${s.api_key_masked}（如需更换请直接重新输入）`
+  $("settingKeyStatus").textContent = s.using_shared_key
+    ? "✅ 已内置云端 AI 服务（免填 Key 直接使用；下方留空即可，也可填写自己的 Key 覆盖）"
+    : s.has_api_key
+    ? `当前已保存个人密钥：${s.api_key_masked}（如需更换请直接重新输入）`
     : "当前状态：未配置（请粘贴你的 API Key）";
 }
 

@@ -89,7 +89,6 @@ def get_current_user_id(request: Request) -> int:
 
 def get_effective_settings(user_id: int) -> UserSettings:
     base = load_settings()
-    # Allow cloud server deployment to supply a shared default DeepSeek key via env var
     env_ds = os.environ.get("DEFAULT_DEEPSEEK_API_KEY", "").strip()
     if not base.api_key and env_ds:
         base.provider = "deepseek"
@@ -108,6 +107,17 @@ def get_effective_settings(user_id: int) -> UserSettings:
                     merged[k] = v
             return UserSettings(**merged)
     return base
+
+
+def is_using_shared_key(user_id: int) -> bool:
+    env_ds = os.environ.get("DEFAULT_DEEPSEEK_API_KEY", "").strip()
+    if not env_ds:
+        return False
+    if user_id > 0:
+        u_dict = db.get_user_settings_dict(user_id)
+        if (u_dict.get("api_key") or "").strip():
+            return False
+    return True
 
 
 # ---------- Schemas ----------
@@ -330,9 +340,11 @@ def api_stats(user_id: int = Depends(get_current_user_id)) -> Dict[str, Any]:
 @app.get("/api/settings")
 def api_get_settings(user_id: int = Depends(get_current_user_id)) -> Dict[str, Any]:
     s = get_effective_settings(user_id)
+    shared = is_using_shared_key(user_id)
     data = s.model_dump()
     data["has_api_key"] = bool(s.api_key)
-    data["api_key_masked"] = mask_api_key(s.api_key)
+    data["using_shared_key"] = shared
+    data["api_key_masked"] = "" if shared else mask_api_key(s.api_key)
     data["api_key"] = ""
     data["gemini_api_key"] = ""
     data["available_voices"] = AVAILABLE_VOICES
@@ -448,6 +460,23 @@ def api_generate_episode(
             status_code=400,
             detail="请先在「设置」中填入 API Key，然后再生成新剧集生词表。",
         )
+
+    # Gentle daily rate protection when using server's shared API key
+    if is_using_shared_key(user_id) and user_id > 0:
+        from datetime import date
+
+        daily_limit = int(os.environ.get("DAILY_EPISODE_LIMIT", "15"))
+        today_prefix = date.today().isoformat()
+        today_eps = [
+            e for e in db.list_episodes(user_id)
+            if str(e.get("created_at") or "").startswith(today_prefix)
+            and e.get("source_type") != "demo"
+        ]
+        if len(today_eps) >= daily_limit:
+            raise HTTPException(
+                status_code=429,
+                detail=f"今日内置云端 AI 解析已达上限（{daily_limit} 集/天）。明天会自动恢复，或在设置中填入自己的 API Key 即可无限解析！",
+            )
 
     show_query = req.show_query.strip()
     season = req.season
