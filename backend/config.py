@@ -13,20 +13,28 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 PROVIDER_PRESETS = {
-    "deepseek": {
-        "name": "DeepSeek（深度求索 · 国内直连推荐）",
-        "base_url": "https://api.deepseek.com/v1",
+    "groq": {
+        "name": "Groq（官方免费高速 · Llama 3.3 70B）",
+        "base_url": "https://api.groq.com/openai/v1",
         "models": [
-            {"id": "deepseek-chat", "label": "DeepSeek-V3 (deepseek-chat · 快速高质推荐)"},
-            {"id": "deepseek-reasoner", "label": "DeepSeek-R1 (deepseek-reasoner · 深度推理)"},
+            {"id": "llama-3.3-70b-versatile", "label": "Llama 3.3 70B（免费高质推荐）"},
+            {"id": "llama-3.1-8b-instant", "label": "Llama 3.1 8B（免费极速）"},
         ],
     },
     "zhipu": {
-        "name": "智谱 BigModel（GLM · 国内直连）",
+        "name": "智谱 BigModel（官方免费模型 · 国内直连）",
         "base_url": "https://open.bigmodel.cn/api/paas/v4",
         "models": [
-            {"id": "glm-4-flash", "label": "GLM-4-Flash（免费高速）"},
-            {"id": "glm-4-plus", "label": "GLM-4-Plus（高质）"},
+            {"id": "glm-4-flash", "label": "GLM-4-Flash（官方免费高速）"},
+            {"id": "glm-4-plus", "label": "GLM-4-Plus（进阶高质）"},
+        ],
+    },
+    "deepseek": {
+        "name": "DeepSeek（深度求索 · 英文解析极佳）",
+        "base_url": "https://api.deepseek.com/v1",
+        "models": [
+            {"id": "deepseek-chat", "label": "DeepSeek-V3 (deepseek-chat · 推荐)"},
+            {"id": "deepseek-reasoner", "label": "DeepSeek-R1 (deepseek-reasoner · 深度推理)"},
         ],
     },
     "qwen": {

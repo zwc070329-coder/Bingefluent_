@@ -11,7 +11,10 @@ services:
       # Paste your free Neon.tech / Supabase / Render PostgreSQL connection string here for permanent cloud storage:
       - key: DATABASE_URL
         sync: false
-      - key: DEFAULT_DEEPSEEK_API_KEY
+      # Free cloud default AI (choose Groq free tier OR Zhipu free glm-4-flash — costs $0!):
+      - key: DEFAULT_GROQ_API_KEY
+        sync: false
+      - key: DEFAULT_ZHIPU_API_KEY
         sync: false
       - key: GOOGLE_CLIENT_ID
         sync: false

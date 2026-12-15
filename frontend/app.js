@@ -170,8 +170,8 @@ async function refreshStats() {
     const provLabel = (s.provider || "deepseek").toUpperCase();
     if (s.has_api_key) {
       dot.classList.add("ok");
-      txt.textContent = `${provLabel} 已连接`;
-      meta.textContent = `模型：${s.model}`;
+      txt.textContent = s.using_shared_key ? "🎁 云端免费 AI 已就绪" : `🔑 ${provLabel} 个人 Key`;
+      meta.textContent = s.using_shared_key && s.shared_ai_label ? s.shared_ai_label : `模型：${s.model}`;
     } else {
       dot.classList.remove("ok");
       txt.textContent = "未配置 API Key";
@@ -1917,10 +1917,15 @@ async function loadSettingsView() {
   $("settingSpoilerDefault").checked = s.spoiler_shield_default;
   $("settingApiKey").value = "";
 
+  const clearBtn = $("btnClearPersonalKey");
+  if (clearBtn) {
+    clearBtn.classList.toggle("hidden", !(s.has_server_free_ai && !s.using_shared_key && s.has_api_key));
+  }
+
   $("settingKeyStatus").textContent = s.using_shared_key
-    ? "✅ 已内置云端 AI 服务（免填 Key 直接使用；下方留空即可，也可填写自己的 Key 覆盖）"
+    ? `🎁 当前正在使用：${s.shared_ai_label || "云端官方免费 AI"}（免填 Key 直接用；如需自定义更强模型，在上方填自己的 Key 保存即可）`
     : s.has_api_key
-    ? `当前已保存个人密钥：${s.api_key_masked}（如需更换请直接重新输入）`
+    ? `🔑 当前使用你的个人专属密钥：${s.api_key_masked}（仅你个人账号可用，如需更换请重新输入）`
     : "当前状态：未配置（请粘贴你的 API Key）";
 }
 
@@ -2075,6 +2080,19 @@ function bindGlobalEvents() {
     $("btnToggleKeyVis").textContent = isPwd ? "隐藏" : "显示";
   });
   $("btnTestKey").addEventListener("click", handleTestKey);
+  $("btnClearPersonalKey")?.addEventListener("click", async () => {
+    try {
+      await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ clear_personal_key: true }),
+      });
+      toast("已清除个人 Key，恢复使用云端官方免费 AI！", "success");
+      await loadSettingsView();
+      await refreshStats();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
   $("btnSaveSettings").addEventListener("click", handleSaveSettings);
   $("btnPreviewVoice").addEventListener("click", (e) => {
     const voice = $("settingVoice").value;

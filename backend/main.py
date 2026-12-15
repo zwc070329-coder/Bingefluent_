@@ -87,37 +87,110 @@ def get_current_user_id(request: Request) -> int:
     return 0
 
 
+def _get_server_free_ai_config() -> Optional[Dict[str, str]]:
+    """
+    Resolve server-wide FREE cloud AI credentials from environment variables.
+    Priority:
+      1. Generic DEFAULT_FREE_API_KEY (+ optional DEFAULT_FREE_PROVIDER / DEFAULT_FREE_BASE_URL / DEFAULT_FREE_MODEL)
+      2. DEFAULT_GROQ_API_KEY (Groq free tier: llama-3.3-70b-versatile)
+      3. DEFAULT_ZHIPU_API_KEY (Zhipu free model: glm-4-flash)
+      4. Legacy DEFAULT_DEEPSEEK_API_KEY (if explicitly configured by host)
+    """
+    free_key = os.environ.get("DEFAULT_FREE_API_KEY", "").strip()
+    if free_key:
+        prov = os.environ.get("DEFAULT_FREE_PROVIDER", "groq").strip() or "groq"
+        preset = PROVIDER_PRESETS.get(prov, {})
+        base_url = os.environ.get("DEFAULT_FREE_BASE_URL", "").strip() or preset.get("base_url", "")
+        default_model = (preset.get("models") or [{}])[0].get("id", "llama-3.3-70b-versatile")
+        model = os.environ.get("DEFAULT_FREE_MODEL", "").strip() or default_model
+        return {"provider": prov, "api_key": free_key, "api_base_url": base_url, "model": model, "label": f"云端免费 AI ({model})"}
+
+    groq_key = os.environ.get("DEFAULT_GROQ_API_KEY", "").strip()
+    if groq_key:
+        return {
+            "provider": "groq",
+            "api_key": groq_key,
+            "api_base_url": "https://api.groq.com/openai/v1",
+            "model": os.environ.get("DEFAULT_GROQ_MODEL", "llama-3.3-70b-versatile").strip(),
+            "label": "云端免费 AI (Groq Llama 3.3 70B)",
+        }
+
+    zhipu_key = os.environ.get("DEFAULT_ZHIPU_API_KEY", "").strip()
+    if zhipu_key:
+        return {
+            "provider": "zhipu",
+            "api_key": zhipu_key,
+            "api_base_url": "https://open.bigmodel.cn/api/paas/v4",
+            "model": os.environ.get("DEFAULT_ZHIPU_MODEL", "glm-4-flash").strip(),
+            "label": "云端免费 AI (智谱 GLM-4-Flash)",
+        }
+
+    ds_key = os.environ.get("DEFAULT_DEEPSEEK_API_KEY", "").strip()
+    if ds_key:
+        return {
+            "provider": "deepseek",
+            "api_key": ds_key,
+            "api_base_url": "https://api.deepseek.com/v1",
+            "model": "deepseek-chat",
+            "label": "云端内置 AI (DeepSeek)",
+        }
+
+    return None
+
+
 def get_effective_settings(user_id: int) -> UserSettings:
     base = load_settings()
-    env_ds = os.environ.get("DEFAULT_DEEPSEEK_API_KEY", "").strip()
-    if not base.api_key and env_ds:
-        base.provider = "deepseek"
-        base.api_key = env_ds
-        base.api_base_url = "https://api.deepseek.com/v1"
-        base.model = "deepseek-chat"
+    server_free = _get_server_free_ai_config()
 
+    # Check if this logged-in user has their own personal API key saved
     if user_id > 0:
-        u_dict = db.get_user_settings_dict(user_id)
-        if u_dict:
-            merged = base.model_dump()
-            for k, v in u_dict.items():
-                if k == "api_key" and not v:
-                    continue
-                if k in merged and v is not None:
-                    merged[k] = v
-            return UserSettings(**merged)
+        u_dict = db.get_user_settings_dict(user_id) or {}
+        personal_key = (u_dict.get("api_key") or "").strip()
+
+        merged = base.model_dump()
+        # Apply user's non-key study preferences (vocab_level, focus_mode, tts_voice, target_items, etc.)
+        for k, v in u_dict.items():
+            if k in {"provider", "api_key", "api_base_url", "model"}:
+                continue
+            if k in merged and v is not None:
+                merged[k] = v
+
+        if personal_key:
+            # User explicitly configured their own personal API Key -> use their provider/model/key!
+            merged["api_key"] = personal_key
+            if u_dict.get("provider"):
+                merged["provider"] = u_dict["provider"]
+            if u_dict.get("api_base_url") is not None:
+                merged["api_base_url"] = u_dict["api_base_url"]
+            if u_dict.get("model"):
+                merged["model"] = u_dict["model"]
+        elif server_free:
+            # No personal key -> seamlessly use server's FREE cloud AI model!
+            merged["provider"] = server_free["provider"]
+            merged["api_key"] = server_free["api_key"]
+            merged["api_base_url"] = server_free["api_base_url"]
+            merged["model"] = server_free["model"]
+        return UserSettings(**merged)
+
+    # Local desktop guest mode (user_id == 0)
+    if not base.api_key and server_free:
+        base.provider = server_free["provider"]
+        base.api_key = server_free["api_key"]
+        base.api_base_url = server_free["api_base_url"]
+        base.model = server_free["model"]
     return base
 
 
 def is_using_shared_key(user_id: int) -> bool:
-    env_ds = os.environ.get("DEFAULT_DEEPSEEK_API_KEY", "").strip()
-    if not env_ds:
+    if not _get_server_free_ai_config():
         return False
     if user_id > 0:
-        u_dict = db.get_user_settings_dict(user_id)
+        u_dict = db.get_user_settings_dict(user_id) or {}
         if (u_dict.get("api_key") or "").strip():
             return False
-    return True
+        return True
+    base = load_settings()
+    return not bool(base.api_key)
 
 
 # ---------- Schemas ----------
@@ -155,6 +228,7 @@ class AddKnownWordRequest(BaseModel):
 class SettingsUpdateRequest(BaseModel):
     provider: Optional[str] = None
     api_key: Optional[str] = None
+    clear_personal_key: Optional[bool] = None
     api_base_url: Optional[str] = None
     model: Optional[str] = None
     vocab_level: Optional[str] = None
@@ -325,8 +399,12 @@ def api_oauth_start(provider: str) -> Dict[str, Any]:
 @app.get("/api/stats")
 def api_stats(user_id: int = Depends(get_current_user_id)) -> Dict[str, Any]:
     settings = get_effective_settings(user_id)
+    shared = is_using_shared_key(user_id)
+    free_cfg = _get_server_free_ai_config()
     stats = db.get_stats(user_id)
     stats["has_api_key"] = bool(settings.api_key)
+    stats["using_shared_key"] = shared
+    stats["shared_ai_label"] = free_cfg["label"] if (shared and free_cfg) else ""
     stats["provider"] = settings.provider
     stats["provider_name"] = PROVIDER_PRESETS.get(settings.provider, {}).get(
         "name", settings.provider
@@ -341,9 +419,12 @@ def api_stats(user_id: int = Depends(get_current_user_id)) -> Dict[str, Any]:
 def api_get_settings(user_id: int = Depends(get_current_user_id)) -> Dict[str, Any]:
     s = get_effective_settings(user_id)
     shared = is_using_shared_key(user_id)
+    free_cfg = _get_server_free_ai_config()
     data = s.model_dump()
     data["has_api_key"] = bool(s.api_key)
     data["using_shared_key"] = shared
+    data["has_server_free_ai"] = bool(free_cfg)
+    data["shared_ai_label"] = free_cfg["label"] if free_cfg else ""
     data["api_key_masked"] = "" if shared else mask_api_key(s.api_key)
     data["api_key"] = ""
     data["gemini_api_key"] = ""
@@ -356,15 +437,64 @@ def api_get_settings(user_id: int = Depends(get_current_user_id)) -> Dict[str, A
 def api_save_settings(
     req: SettingsUpdateRequest, user_id: int = Depends(get_current_user_id)
 ) -> Dict[str, Any]:
-    current = get_effective_settings(user_id)
-    if req.provider and req.provider in PROVIDER_PRESETS:
-        current.provider = req.provider
-    if req.api_key is not None and req.api_key.strip():
-        current.api_key = req.api_key.strip()
-    if req.api_base_url is not None:
-        current.api_base_url = req.api_base_url.strip()
-    if req.model and req.model.strip():
-        current.model = req.model.strip()
+    if user_id > 0:
+        u_dict = db.get_user_settings_dict(user_id) or {}
+        if req.clear_personal_key:
+            u_dict.pop("api_key", None)
+            u_dict.pop("provider", None)
+            u_dict.pop("api_base_url", None)
+            u_dict.pop("model", None)
+        else:
+            if req.api_key is not None and req.api_key.strip():
+                u_dict["api_key"] = req.api_key.strip()
+                if req.provider and req.provider in PROVIDER_PRESETS:
+                    u_dict["provider"] = req.provider
+                if req.api_base_url is not None:
+                    u_dict["api_base_url"] = req.api_base_url.strip()
+                if req.model and req.model.strip():
+                    u_dict["model"] = req.model.strip()
+            elif (u_dict.get("api_key") or "").strip():
+                # User already has personal key -> allow updating their personal provider/model/url
+                if req.provider and req.provider in PROVIDER_PRESETS:
+                    u_dict["provider"] = req.provider
+                if req.api_base_url is not None:
+                    u_dict["api_base_url"] = req.api_base_url.strip()
+                if req.model and req.model.strip():
+                    u_dict["model"] = req.model.strip()
+
+        if req.vocab_level:
+            u_dict["vocab_level"] = req.vocab_level
+        if req.focus_mode:
+            u_dict["focus_mode"] = req.focus_mode
+        if req.target_items is not None:
+            u_dict["target_items"] = max(10, min(50, req.target_items))
+        if req.tts_voice:
+            u_dict["tts_voice"] = req.tts_voice
+        if req.spoiler_shield_default is not None:
+            u_dict["spoiler_shield_default"] = req.spoiler_shield_default
+
+        db.save_user_settings_dict(user_id, u_dict)
+        eff = get_effective_settings(user_id)
+        shared = is_using_shared_key(user_id)
+        return {
+            "ok": True,
+            "has_api_key": bool(eff.api_key),
+            "using_shared_key": shared,
+            "api_key_masked": "" if shared else mask_api_key(eff.api_key),
+        }
+
+    current = load_settings()
+    if req.clear_personal_key:
+        current.api_key = ""
+    else:
+        if req.provider and req.provider in PROVIDER_PRESETS:
+            current.provider = req.provider
+        if req.api_key is not None and req.api_key.strip():
+            current.api_key = req.api_key.strip()
+        if req.api_base_url is not None:
+            current.api_base_url = req.api_base_url.strip()
+        if req.model and req.model.strip():
+            current.model = req.model.strip()
     if req.vocab_level:
         current.vocab_level = req.vocab_level
     if req.focus_mode:
@@ -376,15 +506,14 @@ def api_save_settings(
     if req.spoiler_shield_default is not None:
         current.spoiler_shield_default = req.spoiler_shield_default
 
-    if user_id > 0:
-        db.save_user_settings_dict(user_id, current.model_dump())
-    else:
-        save_settings(current)
-
+    save_settings(current)
+    eff = get_effective_settings(0)
+    shared = is_using_shared_key(0)
     return {
         "ok": True,
-        "has_api_key": bool(current.api_key),
-        "api_key_masked": mask_api_key(current.api_key),
+        "has_api_key": bool(eff.api_key),
+        "using_shared_key": shared,
+        "api_key_masked": "" if shared else mask_api_key(eff.api_key),
     }
 
 
